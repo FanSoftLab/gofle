@@ -53,7 +53,7 @@ archives:
 release:
   github:
     owner: FanSoftLab
-    name: GoFLE
+    name: gofle
   name_template: "v{{ .Version }}"
   # Include prebuilt GUI binaries as separate release assets (not in archives)
   extra_files:
