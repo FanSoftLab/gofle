@@ -36,6 +36,12 @@ func runWebServer(addr string) int {
 	app.Startup(ctx)
 	defer app.Shutdown(ctx)
 
+	token, err := newWebToken()
+	if err != nil {
+		slog.Error("failed to create web access token", "err", err)
+		return 1
+	}
+
 	mux := http.NewServeMux()
 	api := &webAPI{app: app}
 	api.register(mux)
@@ -43,7 +49,7 @@ func runWebServer(addr string) int {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           withCORS(mux),
+		Handler:           newWebGuard(token, addr).wrap(limitBody(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		// IdleTimeout reaps keep-alive connections the client abandoned
 		// without a close (C4). A blanket ReadTimeout/WriteTimeout is
@@ -54,7 +60,11 @@ func runWebServer(addr string) int {
 	}
 
 	slog.Info("GoFLE web UI listening", "addr", addr)
-	fmt.Fprintf(os.Stderr, "GoFLE web UI: http://%s/\n", addr)
+	fmt.Fprintf(os.Stderr, "GoFLE web UI: %s\n", webDisplayURL(addr, token))
+	if !isLoopbackAddr(addr) {
+		fmt.Fprintf(os.Stderr, "WARNING: %s is reachable from the network. Traffic is plain HTTP, "+
+			"so the access token and log contents can be read by anyone on the path.\n", addr)
+	}
 
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("web server failed", "err", err)
@@ -98,9 +108,9 @@ func (api *webAPI) register(mux *http.ServeMux) {
 	mux.HandleFunc("/ws", api.handleWS)
 }
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
-}
+// upgrader keeps gorilla's default CheckOrigin: a browser Origin must match
+// the request Host, so other sites cannot open the event stream.
+var upgrader = websocket.Upgrader{}
 
 // wsWriteDeadline / wsPongWait / wsPingPeriod bound the WebSocket write and
 // keepalive cadence (W3): writes get a short deadline so a stalled client
@@ -244,17 +254,10 @@ func writeErr(w http.ResponseWriter, status int, err error) {
 // (which spools to disk) or io.ReadAll (which does not) (W1).
 const maxUploadBytes = 1 << 30 // 1 GiB
 
-func withCORS(next http.Handler) http.Handler {
+// limitBody bounds the request body before any handler reads it. WebSocket
+// upgrades carry no body, so the wrapper is a no-op for /ws.
+func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		// Bound the body BEFORE any handler reads it. WebSocket upgrades
-		// carry no body, so the wrapper is a no-op for /ws.
 		r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 		next.ServeHTTP(w, r)
 	})
@@ -320,24 +323,62 @@ func saveUpload(file io.Reader, name string) (string, error) {
 	}
 	name = filepath.Base(name)
 
-	tmp, err := os.CreateTemp("", "gofle-upload-*"+filepath.Ext(name))
+	// Each upload gets its own private (0700) directory, so the original
+	// name is kept for the tab title without overwriting a file of the same
+	// name in the shared temp dir or racing another upload.
+	dir, err := os.MkdirTemp("", uploadDirPrefix+"*")
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(tmp, file); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
+
+	dest := filepath.Join(dir, name)
+	//nolint:gosec // G304: dest is a fresh private dir plus a separator-free basename
+	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		_ = os.RemoveAll(dir)
 		return "", err
 	}
-	_ = tmp.Close()
-	dest := filepath.Join(filepath.Dir(tmp.Name()), name)
-	if dest != tmp.Name() {
-		if renameErr := os.Rename(tmp.Name(), dest); renameErr != nil {
-			return tmp.Name(), renameErr
-		}
-		return dest, nil
+
+	if _, err := io.Copy(f, file); err != nil {
+		_ = f.Close()
+		_ = os.RemoveAll(dir)
+		return "", err
 	}
-	return tmp.Name(), nil
+
+	if err := f.Close(); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+
+	return dest, nil
+}
+
+// uploadDirPrefix names the private per-upload directories under os.TempDir.
+const uploadDirPrefix = "gofle-upload-"
+
+// uploadDirOf returns the private directory saveUpload created for path, or
+// false when path is not a web upload.
+func uploadDirOf(path string) (string, bool) {
+	dir := filepath.Dir(path)
+	if !strings.HasPrefix(filepath.Base(dir), uploadDirPrefix) ||
+		filepath.Clean(filepath.Dir(dir)) != filepath.Clean(os.TempDir()) {
+		return "", false
+	}
+
+	return dir, true
+}
+
+// removeUploadDir deletes the upload directory behind path, if path is a web
+// upload. Errors are logged: the file is already closed and unused.
+func removeUploadDir(path string) {
+	dir, ok := uploadDirOf(path)
+	if !ok {
+		return
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		slog.Warn("failed to remove uploaded file", "dir", dir, "err", err)
+	}
 }
 
 func (api *webAPI) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +393,7 @@ func (api *webAPI) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// back out to a temp file anyway.
 	const uploadMaxMemory = 8 << 20
 
-	//nolint:gosec // G120: bodies are already bounded by withCORS's MaxBytesReader (1 GiB); gosec's taint analysis cannot see the middleware
+	//nolint:gosec // G120: bodies are already bounded by limitBody's MaxBytesReader (1 GiB); gosec's taint analysis cannot see the middleware
 	if err := r.ParseMultipartForm(uploadMaxMemory); err != nil {
 		writeErr(w, 400, err)
 		return
@@ -386,7 +427,7 @@ func (api *webAPI) handleUploadMultiple(w http.ResponseWriter, r *http.Request) 
 	// to disk (see handleUpload).
 	const uploadMaxMemory = 8 << 20
 
-	//nolint:gosec // G120: bodies are already bounded by withCORS's MaxBytesReader (1 GiB); gosec's taint analysis cannot see the middleware
+	//nolint:gosec // G120: bodies are already bounded by limitBody's MaxBytesReader (1 GiB); gosec's taint analysis cannot see the middleware
 	if err := r.ParseMultipartForm(uploadMaxMemory); err != nil {
 		writeErr(w, 400, err)
 		return

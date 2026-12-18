@@ -166,10 +166,10 @@ Primary query ──► parallel index scan ──► Secondary AND (same line)
 
 | Mode | What it does | Performance notes |
 | --- | --- | --- |
-| **Substring / Regex** | Classic match on each line | Parallel workers; regex demoted to substring when no metacharacters |
+| **Substring / Regex** | Classic match on each line | Parallel workers; regex demoted to substring when no metacharacters; lines without a required literal skip the regex engine |
 | **Case / Invert** | Sensitivity and non-match mode | Applied in the engine, not a second full-file pass |
 | **Secondary AND** | Line must also match a second pattern | Refine path over primary hits when only AND changes |
-| **Nearby** | Primary line must have another pattern within N lines | Single post-pass; line cache ≤256; window capped (≤200) |
+| **Nearby** | Primary line must have another pattern within N lines | Single post-pass; overlapping windows are read once as one span; window capped (≤200) |
 | **Levels** | Keep ERROR / WARN / INFO / DEBUG / OTHER | Cheap prefix scan of match lines only |
 | **Time** | Keep lines whose parsed timestamp is in range | Heuristic layouts (RFC3339, syslog-like); optional “require stamp” |
 | **Exclude** | Drop lines matching any exclude pattern | Same matcher stack as AND; optional regex |
@@ -302,8 +302,9 @@ and the `gofle` CLI, writing to stderr and `gofle.log` beside the config dir.
 ### Data flow
 
 1. **Open** — `App.OpenFile` creates a `FileIndexer` that scans the file once to build
-   a slice of byte offsets (one per line). This is O(file size) but memory-light
-   (just integers). The file handle stays open for `pread`-based random access.
+   a compact table of line-start byte offsets (blocks of 64 lines with 2- or
+   4-byte deltas, about 2.2 bytes per line). This is O(file size) but
+   memory-light. The file handle stays open for `pread`-based random access.
 2. **Render** — the frontend's `VirtualScroller` asks for visible line ranges via
    `App.GetLogLines(tabID, start, count)`; the indexer seeks to the offset and returns
    just those lines.
@@ -570,11 +571,21 @@ goreleaser release --clean
 The same frontend runs in a browser when you start the HTTP server:
 
 ```bash
-./gofle -web          # listen on :8080
-./gofle -web :9090    # custom address
+./gofle -web                  # listen on 127.0.0.1:8080
+./gofle -web 127.0.0.1:9090   # custom address
 ```
 
-Open `http://localhost:8080/` — the UI is identical to the desktop app. Local files
+Open the URL that GoFLE prints at startup, for example
+`http://127.0.0.1:8080/?token=…`. The token is random for each run; set
+`GOFLE_WEB_TOKEN` (16+ characters) to keep it stable. The browser keeps it in a
+cookie, so later visits need only `http://127.0.0.1:8080/`. Scripts send
+`Authorization: Bearer <token>`.
+
+The server listens on `127.0.0.1` by default. `-web :9090` or `-web 0.0.0.0:9090`
+opens it to the network over plain HTTP: the token and log data can be
+intercepted, so do this only on a trusted network.
+
+The UI is identical to the desktop app. Local files
 are opened via browser file picker (upload to the server process). Remote SSH/FTP
 works the same as on desktop. Search progress, tail updates, and SSH progress
 are pushed over WebSocket.
@@ -853,10 +864,14 @@ Available settings (via the Settings dialog or `App.SaveSettings`):
 
 - **Local desktop app by design.** GoFLE is a single-user desktop tool; it assumes the
   local user is trusted.
-- **SSH secret encryption.** SSH usernames/passwords are encrypted at rest with
-  **AES-GCM** (never CFB or any non-authenticated mode) using a random 32-byte key
-  (`SecretKey`) generated once and stored in `settings.json`. The key never leaves the
-  machine. Decryption happens only to re-open a "Recent" SSH entry for the same user.
+- **SSH/FTP secret encryption.** Usernames, passwords and key passphrases are encrypted
+  at rest with **AES-256-GCM** (never CFB or any non-authenticated mode). The random
+  32-byte master key lives in the OS credential store when one is available (Secret
+  Service/KWallet, macOS Keychain, Windows Credential Manager; `secret.keyring` in the
+  config dir marks this), else in `secret.key` (0600). `GOFLE_KEYRING=off` forces the
+  file. Stored passwords stay in the backend: the UI gets only "a password is stored"
+  and the backend fills it in on connect. **Settings → Remember passwords** turns
+  storing off and deletes stored ones.
 - **SSH host key verification.** Server host keys are verified against an OpenSSH
   `known_hosts` file (`~/.config/gofle/known_hosts`). On first connect to an unknown
   host, the app shows the SHA256 fingerprint and asks for explicit confirmation before

@@ -214,7 +214,8 @@ func run() int {
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		// Every command returns its errors here (SilenceErrors everywhere), so
 		// this is the single print point — a failure can never exit silently.
-		fmt.Fprintf(os.Stderr, "gofle: %v\n", err)
+		// Error text can quote a server or a file name: keep escapes out.
+		fmt.Fprintf(os.Stderr, "gofle: %s\n", shared.TerminalSafe(err.Error()))
 		// Unix convention: 2 = usage error (bad flags/args), 1 = runtime error.
 		if _, ok := errors.AsType[*cmds.UsageError](err); ok {
 			return 2

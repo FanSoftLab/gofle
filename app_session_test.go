@@ -146,11 +146,12 @@ func TestGetRecentFilesWithSSHCreds(t *testing.T) {
 	if item.SSH.Username != "alice" {
 		t.Fatalf("Username=%q, want alice", item.SSH.Username)
 	}
-	if item.SSH.Password != "secret-password" {
-		t.Fatalf("Password=%q, want secret-password", item.SSH.Password)
+	// Secrets stay in the backend: blanked, with flags saying they exist.
+	if item.SSH.Password != "" || item.SSH.KeyPassphrase != "" {
+		t.Fatalf("secrets leaked to the frontend: %+v", item.SSH)
 	}
-	if item.SSH.KeyPassphrase != "key-passphrase" {
-		t.Fatalf("KeyPassphrase=%q, want key-passphrase", item.SSH.KeyPassphrase)
+	if !item.SSH.HasPassword || !item.SSH.HasKeyPassphrase {
+		t.Fatalf("HasPassword/HasKeyPassphrase not set: %+v", item.SSH)
 	}
 }
 

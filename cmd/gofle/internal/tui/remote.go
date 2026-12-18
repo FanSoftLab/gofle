@@ -624,21 +624,24 @@ func (m *model) remoteHostTrustKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		line := m.remoteHostPrompt.Line
 
 		m.remoteHostPrompt = nil
-		if m.remoteAfterTrustOpen {
-			// Re-run the stream open that tripped the host-key prompt, off the
-			// UI thread (H1).
-			m.remoteOpening = true
-			return *m, m.openRemoteCmd(m.remoteFormConfig())
-		}
 
 		knownHosts := ""
 		if m.cfg != nil {
 			knownHosts = m.cfg.KnownHostsPath()
 		}
 
+		// Pin the key first for BOTH branches: re-opening without it hit the
+		// same unknown key and showed the prompt again, forever.
 		if err := ssh.WriteKnownHost(knownHosts, line); err != nil {
 			m.remoteBrowseErr = err.Error()
 			return *m, nil
+		}
+
+		if m.remoteAfterTrustOpen {
+			// Re-run the stream open that tripped the host-key prompt, off the
+			// UI thread (H1).
+			m.remoteOpening = true
+			return *m, m.openRemoteCmd(m.remoteFormConfig())
 		}
 
 		return *m, m.remoteListCmd(m.remoteCurrentPath, m.remoteFormConfig())

@@ -85,7 +85,8 @@ func runSessionShow(cmd *cobra.Command, _ []string) error {
 			}
 		}
 		path := displayTabPath(t)
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s%2d  %s%s\n    %s\n", mark, i+1, label, g, path)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s%2d  %s%s\n    %s\n", mark, i+1,
+			shared.TerminalSafe(label), shared.TerminalSafe(g), shared.TerminalSafe(path))
 	}
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nRestore: gofle session restore   (loads all tabs automatically)")
 	return nil

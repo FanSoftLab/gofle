@@ -42,15 +42,28 @@ export class VirtualScroller {
 
   private fetchInFlight = false;
   private pendingRender = false;
+  /** A forced render waits for a fetch; the follow-up render must also be forced. */
+  private pendingForce = false;
+  /** Fetched line data by logical index (null = the backend returned no line).
+   *  Lets a render build a full frame without an IPC round-trip. */
+  private lineCache = new Map<number, LogLineData | null>();
+  /** Incremented on every cache invalidation: a fetch started in an older
+   *  epoch must not write its lines into the cache of a new document. */
+  private cacheEpoch = 0;
+  private static readonly LINE_CACHE_MAX = 4000;
 
   private renderedNodes = new Map<number, HTMLElement>();
   private poolNodes: HTMLElement[] = [];
   private isRequestPending = false;
   private generation = 0;
-  private currentScrollTop = 0;
   private highlightedLineIndex: number | null = null;
   private currentSearchQuery = '';
-  private onRowClickCallback?: (index: number) => void;
+  private onRowClickCallback?: (index: number, sourceIndex: number) => void;
+  private onJumpCallback?: (index: number) => void;
+  /** Line of the last scrollToIndex while the user has not scrolled since:
+   *  a resize (splitter, results-only toggle, window) re-places it at the
+   *  jump position instead of keeping the old top line. */
+  private jumpTarget: number | null = null;
   private onScrollPauseCallback?: () => void;
   private onScrollPositionCallback?: (anchor: { index: number; fraction: number }) => void;
   /** Pixel scroll to re-apply after layout (derived from pendingAnchor). */
@@ -61,8 +74,36 @@ export class VirtualScroller {
    *  the target row is mounted/measured (heights for unvisited lines are only
    *  estimated, so the first scroll can land short of the target). */
   private pendingJump: { index: number; passes: number } | null = null;
-  /** Ignore scroll events caused by programmatic scroll restores. */
-  private suppressScrollEvent = false;
+  /** scrollTop written by the scroller itself. The browser dispatches the
+   *  'scroll' event asynchronously (in the next frame), so onScroll compares
+   *  the position with this value to tell a programmatic scroll from a user one. */
+  private expectedScrollTop: number | null = null;
+  /** scrollTop at the last scroll event or write; equal value = horizontal-only scroll. */
+  private lastKnownScrollTop = 0;
+  /** The view anchor is the bottom of the document: height refinements keep
+   *  the last line at the viewport bottom, not the first line at the top. */
+  private anchorAtBottom = false;
+  /** A caller set the anchor since the last setTotalLines (restore, jump,
+   *  follow). A new document without an explicit anchor starts at the top. */
+  private anchorExplicit = false;
+  /** Wheel delta in px, applied once per frame. */
+  private wheelAccum = 0;
+  private wheelRaf = 0;
+  /** Content px still to scroll by the smooth wheel animation. */
+  private smoothRemaining = 0;
+  private smoothRaf = 0;
+  /** Viewport size, cached: reading clientHeight/clientWidth after a DOM
+   *  change forces a synchronous layout. Updated on resize/relayout. */
+  private viewH = 0;
+  private viewW = 0;
+  /** Row offsets are relative to this index; the container is translated by
+   *  the scroll offset, so a scroll within the mounted rows is one write. */
+  private rowBase = 0;
+  private rowTop = new WeakMap<HTMLElement, number>();
+  private rowMinH = new WeakMap<HTMLElement, number>();
+  private containerShift = NaN;
+  private lineHeightVar = '';
+  private static readonly SMOOTH_FACTOR = 0.35;
   private scrollPosRaf = 0;
   private measureWidthRaf = 0;
 
@@ -90,6 +131,7 @@ export class VirtualScroller {
 
   private rowRawContent = new WeakMap<HTMLElement, string>();
   private rowHighlightKey = new WeakMap<HTMLElement, string>();
+  private rowData = new WeakMap<HTMLElement, LogLineData>();
 
   constructor(viewportId: string, fetchCallback: FetchLinesCallback) {
     this.viewport = document.getElementById(viewportId)!;
@@ -105,6 +147,11 @@ export class VirtualScroller {
     this.viewport.appendChild(this.scrollSpacer);
 
     this.viewport.addEventListener('scroll', () => this.onScroll(), { passive: true });
+    // Wheel and keys move the view by content pixels (real row heights), not
+    // by scrollTop: with a capped spacer or variable wrap heights, one scrollTop
+    // pixel is not one content pixel.
+    this.viewport.addEventListener('wheel', (e) => this.onWheel(e as WheelEvent), { passive: false });
+    this.viewport.addEventListener('keydown', (e) => this.onKeyDown(e as KeyboardEvent));
     window.addEventListener('resize', () => this.onResize());
     // Panel/splitter size changes do not fire window.resize — observe the viewport.
     if (typeof ResizeObserver !== 'undefined') {
@@ -119,19 +166,37 @@ export class VirtualScroller {
       ro.observe(this.viewport);
     }
 
+    this.measureViewport();
     this.updateLayout();
     this.recalculateVisible();
     this.attachSelectionListeners();
   }
 
+  /** Read the viewport size (layout read). Returns true if it changed. */
+  private measureViewport(): { heightChanged: boolean; widthChanged: boolean } {
+    const h = this.viewport.clientHeight || 0;
+    const w = this.viewport.clientWidth || 0;
+    const r = { heightChanged: h !== this.viewH, widthChanged: w !== this.viewW };
+    this.viewH = h;
+    this.viewW = w;
+    return r;
+  }
+
   /** Force layout + soft render after panel becomes visible (tab switch / session restore). */
   public relayout() {
+    // Same width/font check as onResize: this call updates the cached size,
+    // so a ResizeObserver callback after it no longer sees the change and
+    // would leave stale wrapped heights in place.
+    const { widthChanged } = this.measureViewport();
+    const prevLine = this.lineHeight;
     this.measureLineHeight();
     this.measureCharWidth();
+    const rebuild = widthChanged || this.lineHeight !== prevLine;
+    if (this.wordWrap && rebuild) this.heightCache.clear();
     this.updateLayout();
     this.recalculateVisible();
     this.applyPendingAnchor();
-    this.render(false);
+    this.render(rebuild);
   }
 
   private fractionFromScrollTop(scrollTop: number): number {
@@ -147,19 +212,30 @@ export class VirtualScroller {
     this.scrollSpacer.style.height = `${Math.max(0, this.scrollSpacerHeight - this.effectiveClientHeight())}px`;
     this.contentContainer.style.height = `${this.effectiveClientHeight()}px`;
     this.applyContentWidth();
-    document.documentElement.style.setProperty('--line-height', `${this.lineHeight}px`);
+    this.setLineHeightVar();
+    // visibleCount sets maxFirst for the scrollTop <-> index map. A stale value
+    // (avgHeight changed) shifts the view on the first user scroll after a jump.
+    this.recalculateVisible();
+  }
+
+  /** A style write on <html> restyles the document: write only on change. */
+  private setLineHeightVar() {
+    const v = `${this.lineHeight}px`;
+    if (v === this.lineHeightVar) return;
+    this.lineHeightVar = v;
+    document.documentElement.style.setProperty('--line-height', v);
   }
 
   private applyContentWidth() {
     if (this.wordWrap) {
-      const w = this.viewport.clientWidth || 0;
+      const w = this.viewW;
       this.scrollSpacer.style.width = `${w}px`;
       this.contentContainer.style.minWidth = `${w}px`;
       this.contentContainer.style.width = `${w}px`;
       this.contentContainer.style.maxWidth = `${w}px`;
       return;
     }
-    const w = Math.max(this.contentWidthPx, this.viewport.clientWidth || 0);
+    const w = Math.max(this.contentWidthPx, this.viewW);
     this.scrollSpacer.style.width = `${w}px`;
     this.contentContainer.style.minWidth = `${w}px`;
     this.contentContainer.style.width = '';
@@ -180,13 +256,37 @@ export class VirtualScroller {
     });
   }
 
+  /** Grow the horizontal extent for newly mounted rows only (the extent only
+   *  grows until the document changes, so old rows need no re-measure). */
+  private pendingWidthNodes: HTMLElement[] = [];
+  private scheduleMeasureNewRows(nodes: HTMLElement[]) {
+    if (this.wordWrap || nodes.length === 0) return;
+    this.pendingWidthNodes.push(...nodes);
+    if (this.measureWidthRaf) return;
+    this.measureWidthRaf = requestAnimationFrame(() => {
+      this.measureWidthRaf = 0;
+      const list = this.pendingWidthNodes;
+      this.pendingWidthNodes = [];
+      let maxW = Math.max(this.contentWidthPx, this.viewW);
+      for (const node of list) {
+        if (!node.isConnected && node.isConnected !== undefined) continue;
+        const sw = node.scrollWidth;
+        if (sw > maxW) maxW = sw;
+      }
+      if (maxW !== this.contentWidthPx) {
+        this.contentWidthPx = maxW;
+        this.applyContentWidth();
+      }
+    });
+  }
+
   private measureContentWidth() {
     if (this.wordWrap) {
-      this.contentWidthPx = this.viewport.clientWidth || 0;
+      this.contentWidthPx = this.viewW;
       this.applyContentWidth();
       return;
     }
-    let maxW = this.viewport.clientWidth || 0;
+    let maxW = this.viewW;
     for (const node of this.renderedNodes.values()) {
       const sw = node.scrollWidth;
       if (sw > maxW) maxW = sw;
@@ -203,7 +303,7 @@ export class VirtualScroller {
   }
 
   private effectiveClientHeight(): number {
-    return Math.max(1, this.viewport.clientHeight - this.bottomInset);
+    return Math.max(1, this.viewH - this.bottomInset);
   }
 
   public setWordWrap(enabled: boolean) {
@@ -248,7 +348,7 @@ export class VirtualScroller {
 
   private textWidthPx(): number {
     const gutter = !document.body.classList.contains('hide-line-numbers') ? 78 : 8;
-    return Math.max(40, (this.viewport.clientWidth || 800) - gutter);
+    return Math.max(40, (this.viewW || 800) - gutter);
   }
 
   private estimateHeight(content: string): number {
@@ -284,61 +384,99 @@ export class VirtualScroller {
     return true;
   }
 
+  /**
+   * Rows sit at fixed offsets from rowBase; the container is translated by
+   * the scroll offset. A scroll inside the mounted rows changes one transform
+   * instead of the top of every row. Styles are written only when they change.
+   */
   private positionRows(firstVisibleIndex: number, fractional: number) {
+    if (this.renderedNodes.size === 0) {
+      this.setContainerShift(0);
+      return;
+    }
+    let minIdx = Infinity;
+    let maxIdx = -Infinity;
+    for (const idx of this.renderedNodes.keys()) {
+      if (idx < minIdx) minIdx = idx;
+      if (idx > maxIdx) maxIdx = idx;
+    }
+    // Re-base with hysteresis: offsets stay small and rarely all change.
+    if (this.rowBase > minIdx || minIdx - this.rowBase > 1000) {
+      this.rowBase = Math.max(0, minIdx - 200);
+    }
+    const base = this.rowBase;
+
     if (!this.wordWrap) {
-      const fracPx = fractional * this.lineHeight;
+      const lh = this.lineHeight;
       for (const [idx, node] of this.renderedNodes) {
-        node.style.top = `${(idx - firstVisibleIndex) * this.lineHeight - fracPx}px`;
-        node.style.height = `${this.lineHeight}px`;
-        node.style.minHeight = '';
-        node.style.overflow = '';
+        this.setRowTop(node, (idx - base) * lh);
       }
+      this.setContainerShift((firstVisibleIndex - base) * lh + fractional * lh);
       return;
     }
 
-    const indices = [...this.renderedNodes.keys()].sort((a, b) => a - b);
-    if (indices.length === 0) return;
-
-    const minIdx = indices[0];
-    let cursor = -fractional * this.heightOf(firstVisibleIndex);
-    for (let i = firstVisibleIndex - 1; i >= minIdx; i--) {
-      cursor -= this.heightOf(i);
-    }
-
-    let expected = minIdx;
-    for (const idx of indices) {
-      while (expected < idx) {
-        cursor += this.heightOf(expected);
-        expected++;
+    // Wrap: cumulative heights from base (one pass up to the last row).
+    const firstIdx = Math.max(firstVisibleIndex, 0);
+    const end = Math.max(maxIdx, firstIdx);
+    let cursor = 0;
+    let firstTop = 0;
+    for (let i = base; i <= end; i++) {
+      if (i === firstIdx) firstTop = cursor;
+      const h = this.heightOf(i);
+      const node = this.renderedNodes.get(i);
+      if (node) {
+        this.setRowTop(node, cursor);
+        if (this.rowMinH.get(node) !== h) {
+          this.rowMinH.set(node, h);
+          node.style.minHeight = `${h}px`;
+        }
       }
-      const node = this.renderedNodes.get(idx)!;
-      const h = this.heightOf(idx);
-      node.style.top = `${cursor}px`;
-      node.style.height = 'auto';
-      node.style.minHeight = `${h}px`;
-      node.style.overflow = 'visible';
       cursor += h;
-      expected = idx + 1;
     }
+    if (firstIdx < base) {
+      // Anchor above the base (only before the first re-base): walk back.
+      let up = 0;
+      for (let i = firstIdx; i < base; i++) up += this.heightOf(i);
+      firstTop = -up;
+    }
+    this.setContainerShift(firstTop + fractional * this.heightOf(firstIdx));
   }
 
-  private refineMeasuredHeights(anchorIndex: number, anchorFrac: number) {
+  private setRowTop(node: HTMLElement, top: number) {
+    if (this.rowTop.get(node) === top) return;
+    this.rowTop.set(node, top);
+    node.style.top = `${top}px`;
+  }
+
+  private setContainerShift(px: number) {
+    const y = Math.round(px);
+    if (y === this.containerShift) return;
+    this.containerShift = y;
+    this.contentContainer.style.transform = y === 0 ? '' : `translateY(${-y}px)`;
+  }
+
+  private refineMeasuredHeights(anchorIndex: number, anchorFrac: number, only?: Map<number, HTMLElement>) {
     if (!this.wordWrap) return;
     let changed = false;
-    for (const [idx, node] of this.renderedNodes) {
-      const h = Math.max(this.lineHeight, Math.round(node.scrollHeight || node.offsetHeight || this.lineHeight));
+    for (const [idx, node] of (only ?? this.renderedNodes)) {
+      if (this.renderedNodes.get(idx) !== node) continue;
+      // Measure the text, not the row: the row has min-height = the current
+      // estimate, so its own height never goes below an overestimate.
+      const textEl = node.children[1] as HTMLElement | undefined;
+      const measured = textEl?.offsetHeight || node.scrollHeight || node.offsetHeight || this.lineHeight;
+      const h = Math.max(this.lineHeight, Math.round(measured));
       if (this.rememberHeight(idx, h)) changed = true;
     }
     if (!changed) return;
     this.updateLayout();
     if (this.pendingAnchor) {
+      if (this.anchorAtBottom) this.pendingAnchor = this.bottomAnchor();
       // A jump/restore anchor is active: recompute its exact pixel position
       // from the refined heights instead of the approximate proportional
       // index map, then re-derive the row window from the applied scroll.
       this.applyPendingAnchor();
-      const w = this.windowFromScrollTop(this.viewport.scrollTop || 0);
-      anchorIndex = w.firstVisibleIndex;
-      anchorFrac = w.fractional;
+      anchorIndex = this.pendingAnchor.index;
+      anchorFrac = this.pendingAnchor.fraction;
     } else {
       const maxFirst = Math.max(0, this.totalLines - this.visibleCount);
       const exact = Math.min(maxFirst, anchorIndex + anchorFrac);
@@ -346,7 +484,7 @@ export class VirtualScroller {
       const maxScroll = Math.max(0, this.scrollSpacerHeight - this.effectiveClientHeight());
       const desired = targetFrac * maxScroll;
       if (Math.abs(this.viewport.scrollTop - desired) > 1) {
-        this.viewport.scrollTop = desired;
+        this.writeScrollTop(desired);
       }
     }
     this.positionRows(anchorIndex, anchorFrac);
@@ -361,12 +499,17 @@ export class VirtualScroller {
   public setTotalLines(total: number, dataKey?: string) {
     const prev = this.totalLines;
     const keyChanged = dataKey !== undefined && dataKey !== this.dataKey;
+    const explicitAnchor = this.anchorExplicit;
+    this.anchorExplicit = false;
     if (dataKey !== undefined) {
       this.dataKey = dataKey;
     }
 
     // Same document, same count: soft layout pass only.
     if (!keyChanged && total === prev && total > 0) {
+      // The caller refreshes after a backend change (new search with the same
+      // count, rotation): drop cached lines; mounted rows stay until replaced.
+      this.invalidateLineCache();
       this.updateLayout();
       this.recalculateVisible();
       this.applyPendingAnchor();
@@ -377,6 +520,10 @@ export class VirtualScroller {
     // Same document grew (live-tail / poll): keep existing row nodes + height cache.
     // Full clear+re-highlight on every 500 ms append was the main UI jank source.
     if (!keyChanged && total > prev && prev > 0) {
+      this.invalidateLineCache();
+      // Paused at the end: keep showing the same lines. Follow mode calls
+      // scrollToBottom after this and pins the new end.
+      this.anchorAtBottom = false;
       this.totalLines = total;
       this.updateLayout();
       this.recalculateVisible();
@@ -386,6 +533,18 @@ export class VirtualScroller {
 
     // Tab switch, shrink, reset, or first open: full rebuild.
     this.totalLines = total;
+    if (keyChanged) {
+      this.jumpTarget = null;
+      this.cancelSmooth();
+    }
+    if (keyChanged && !explicitAnchor) {
+      // New document and no saved position: start at the top.
+      this.pendingAnchor = { index: 0, fraction: 0 };
+      this.anchorAtBottom = false;
+      this.pendingJump = null;
+    } else if (this.pendingAnchor && this.pendingAnchor.index > Math.max(0, total - 1)) {
+      this.pendingAnchor = { index: Math.max(0, total - 1), fraction: 0 };
+    }
     this.heightCache.clear();
     this.avgHeight = this.lineHeight;
     this.measureLineHeight();
@@ -447,7 +606,12 @@ export class VirtualScroller {
     return this.highlightedLineIndex;
   }
 
-  public setOnRowClick(cb: (index: number) => void) {
+  /** Called on every scrollToIndex (user navigation: result click, goto, F3). */
+  public setOnJump(cb: (index: number) => void) {
+    this.onJumpCallback = cb;
+  }
+
+  public setOnRowClick(cb: (index: number, sourceIndex: number) => void) {
     this.onRowClickCallback = cb;
   }
 
@@ -461,7 +625,7 @@ export class VirtualScroller {
 
   /** Current first-visible line + fractional progress within that line. */
   public getViewAnchor(): { index: number; fraction: number } {
-    const w = this.windowFromScrollTop(this.viewport.scrollTop || 0);
+    const w = this.currentWindow();
     return { index: w.firstVisibleIndex, fraction: w.fractional };
   }
 
@@ -472,7 +636,11 @@ export class VirtualScroller {
   public setViewAnchor(index: number, fraction = 0) {
     const frac = Math.max(0, Math.min(1, fraction || 0));
     const idx = Math.max(0, Math.floor(index || 0));
+    this.cancelSmooth();
     this.pendingAnchor = { index: idx, fraction: frac };
+    this.anchorAtBottom = false;
+    this.anchorExplicit = true;
+    this.jumpTarget = null;
     this.applyPendingAnchor();
     this.render();
   }
@@ -506,11 +674,18 @@ export class VirtualScroller {
     if (this.pendingScrollTop === null) return;
     const maxScroll = Math.max(0, this.scrollSpacerHeight - this.effectiveClientHeight());
     const y = Math.max(0, Math.min(maxScroll, this.pendingScrollTop));
-    if (Math.abs((this.viewport.scrollTop || 0) - y) > 0.5) {
-      this.suppressScrollEvent = true;
-      this.viewport.scrollTop = y;
-      queueMicrotask(() => { this.suppressScrollEvent = false; });
+    if (Math.abs(this.lastKnownScrollTop - y) > 0.5) {
+      this.writeScrollTop(y);
     }
+  }
+
+  /** Programmatic scroll: onScroll does not treat it as a user scroll. */
+  private writeScrollTop(y: number) {
+    // No read-back: reading scrollTop after DOM changes forces a layout. The
+    // browser may round the value; onScroll compares with a 1 px tolerance.
+    this.viewport.scrollTop = y;
+    this.expectedScrollTop = y;
+    this.lastKnownScrollTop = y;
   }
 
   /** @deprecated pixel API — prefer getViewAnchor / setViewAnchor */
@@ -520,20 +695,178 @@ export class VirtualScroller {
 
   public setScrollTop(px: number) {
     this.pendingAnchor = null;
+    this.anchorAtBottom = false;
     this.pendingScrollTop = Math.max(0, px || 0);
     this.applyPendingScroll();
+    const w = this.proportionalWindow(this.viewport.scrollTop || 0);
+    this.pendingAnchor = { index: w.firstVisibleIndex, fraction: w.fractional };
     this.render();
   }
 
   public scrollToBottom() {
-    if (this.totalLines > 0) {
-      this.viewport.scrollTop = Math.max(0, this.scrollSpacerHeight - this.effectiveClientHeight());
+    if (this.totalLines <= 0) return;
+    this.pendingJump = null;
+    this.jumpTarget = null;
+    this.cancelSmooth();
+    this.pendingAnchor = this.bottomAnchor();
+    this.anchorAtBottom = true;
+    this.anchorExplicit = true;
+    this.applyPendingAnchor();
+    this.render(false);
+    this.schedulePositionReport();
+  }
+
+  /** Anchor that puts the bottom of the last line at the viewport bottom. */
+  private bottomAnchor(): { index: number; fraction: number } {
+    let idx = this.totalLines;
+    let remaining = this.effectiveClientHeight();
+    while (idx > 0 && remaining >= this.heightOf(idx - 1)) {
+      idx--;
+      remaining -= this.heightOf(idx);
     }
+    if (idx > 0 && remaining > 0) {
+      const h = this.heightOf(idx - 1);
+      return { index: idx - 1, fraction: h > 0 ? 1 - remaining / h : 0 };
+    }
+    return { index: Math.min(idx, Math.max(0, this.totalLines - 1)), fraction: 0 };
+  }
+
+  /** Current view position as a content anchor. */
+  private currentAnchor(): { index: number; fraction: number } {
+    if (this.pendingAnchor) return { ...this.pendingAnchor };
+    const w = this.proportionalWindow(this.viewport.scrollTop || 0);
+    return { index: w.firstVisibleIndex, fraction: w.fractional };
+  }
+
+  /**
+   * Move the view by dy content pixels, walking real row heights (measured in
+   * wrap mode). Independent of the spacer cap and of the average row height.
+   */
+  public scrollByPixels(dy: number): boolean {
+    if (this.totalLines <= 0 || !dy) return false;
+    const a = this.currentAnchor();
+    let idx = Math.max(0, Math.min(this.totalLines - 1, a.index));
+    let off = a.fraction * this.heightOf(idx) + dy;
+    // Eased steps add up with float error (4.9999999 rows instead of 5):
+    // snap to a whole pixel when within 1e-4 px, so row boundaries stay exact.
+    const whole = Math.round(off);
+    if (Math.abs(off - whole) < 1e-4) off = whole;
+    while (off < 0 && idx > 0) {
+      idx--;
+      off += this.heightOf(idx);
+    }
+    if (off < 0) off = 0;
+    while (idx < this.totalLines - 1 && off >= this.heightOf(idx)) {
+      off -= this.heightOf(idx);
+      idx++;
+    }
+    let next = { index: idx, fraction: Math.min(1, off / Math.max(1, this.heightOf(idx))) };
+    const bottom = this.bottomAnchor();
+    let atBottom = false;
+    if (next.index > bottom.index || (next.index === bottom.index && next.fraction >= bottom.fraction)) {
+      next = bottom;
+      atBottom = true;
+    }
+    const moved = next.index !== a.index || Math.abs(next.fraction - a.fraction) > 1e-6;
+    this.pendingJump = null;
+    this.jumpTarget = null;
+    this.pendingAnchor = next;
+    this.anchorAtBottom = atBottom;
+    if (!moved) return false;
+    this.applyPendingAnchor();
+    this.render(false);
+    this.schedulePositionReport();
+    return true;
+  }
+
+  private onWheel(e: WheelEvent) {
+    // Ctrl+wheel = zoom, Shift+wheel / horizontal = native horizontal scroll.
+    if (e.ctrlKey || e.shiftKey || this.totalLines <= 0) return;
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= this.lineHeight;
+    else if (e.deltaMode === 2) dy *= this.effectiveClientHeight();
+    if (!dy || Math.abs(e.deltaX) > Math.abs(dy)) return;
+    e.preventDefault();
+    // Mouse wheel notches (line/page mode or a large pixel step) are eased
+    // over a few frames like native smooth scrolling. Small pixel deltas
+    // (touchpad) are already smooth: apply them on the next frame.
+    if (e.deltaMode !== 0 || Math.abs(dy) >= 50 || this.smoothRaf) {
+      this.smoothRemaining += dy;
+      this.startSmooth();
+      return;
+    }
+    this.wheelAccum += dy;
+    if (this.wheelRaf) return;
+    this.wheelRaf = requestAnimationFrame(() => {
+      this.wheelRaf = 0;
+      const d = this.wheelAccum;
+      this.wheelAccum = 0;
+      this.scrollByPixels(d);
+    });
+  }
+
+  private startSmooth() {
+    if (this.smoothRaf) return;
+    const step = () => {
+      const rem = this.smoothRemaining;
+      let d = rem * VirtualScroller.SMOOTH_FACTOR;
+      // Last step: the whole rest, so the total equals the wheel delta.
+      if (Math.abs(rem) <= 1) d = rem;
+      else if (Math.abs(d) < 1) d = Math.sign(rem);
+      this.smoothRemaining = rem - d;
+      const moved = this.scrollByPixels(d);
+      if (!moved || this.smoothRemaining === 0) {
+        this.smoothRemaining = 0;
+        this.smoothRaf = 0;
+        return;
+      }
+      this.smoothRaf = requestAnimationFrame(step);
+    };
+    this.smoothRaf = requestAnimationFrame(step);
+  }
+
+  private cancelSmooth() {
+    if (this.smoothRaf) cancelAnimationFrame(this.smoothRaf);
+    this.smoothRaf = 0;
+    this.smoothRemaining = 0;
+  }
+
+  private onKeyDown(e: KeyboardEvent) {
+    // Only when the viewport itself has focus; Alt/Meta combos are app shortcuts.
+    if (e.target !== this.viewport || e.altKey || e.metaKey || this.totalLines <= 0) return;
+    const page = Math.max(this.lineHeight, this.effectiveClientHeight() - this.lineHeight);
+    switch (e.key) {
+      case 'ArrowDown': if (e.ctrlKey) return; this.scrollByPixels(this.lineHeight); break;
+      case 'ArrowUp': if (e.ctrlKey) return; this.scrollByPixels(-this.lineHeight); break;
+      case 'PageDown': this.scrollByPixels(page); break;
+      case 'PageUp': this.scrollByPixels(-page); break;
+      case ' ': if (e.ctrlKey) return; this.scrollByPixels(e.shiftKey ? -page : page); break;
+      case 'Home':
+        this.pendingJump = null;
+        this.setViewAnchor(0, 0);
+        this.schedulePositionReport();
+        break;
+      case 'End': this.scrollToBottom(); break;
+      default: return;
+    }
+    e.preventDefault();
+  }
+
+  private schedulePositionReport() {
+    if (!this.onScrollPositionCallback) return;
+    if (this.scrollPosRaf) cancelAnimationFrame(this.scrollPosRaf);
+    this.scrollPosRaf = requestAnimationFrame(() => {
+      this.scrollPosRaf = 0;
+      this.onScrollPositionCallback?.(this.getViewAnchor());
+    });
   }
 
   public scrollToIndex(lineIndex: number) {
     if (lineIndex < 0 || lineIndex >= this.totalLines) return;
+    this.onJumpCallback?.(lineIndex);
+    this.cancelSmooth();
     this.pendingJump = null;
+    this.jumpTarget = lineIndex;
     this.setHighlightedLine(lineIndex);
     // Always use a content anchor so jumps survive spacer caps, zero-height
     // layout passes, and async row fetches. Place the target ~35% from the
@@ -541,6 +874,8 @@ export class VirtualScroller {
     // estimated — pendingJump re-applies the anchor after each fetch/layout
     // pass until the target row is mounted (or passes run out).
     this.pendingAnchor = this.anchorAboveTarget(lineIndex, VirtualScroller.JUMP_VIEWPORT_FRACTION);
+    this.anchorAtBottom = false;
+    this.anchorExplicit = true;
     if (this.wordWrap && !this.renderedNodes.has(lineIndex)) {
       this.pendingJump = { index: lineIndex, passes: VirtualScroller.MAX_JUMP_PASSES };
     } else if (!this.wordWrap && !this.renderedNodes.has(lineIndex)) {
@@ -590,7 +925,7 @@ export class VirtualScroller {
       // Final pass with the best height data we have (measured if wrap).
       this.pendingAnchor = this.anchorAboveTarget(target, VirtualScroller.JUMP_VIEWPORT_FRACTION);
       this.applyPendingAnchor();
-      const w = this.windowFromScrollTop(this.viewport.scrollTop || 0);
+      const w = this.currentWindow();
       this.positionRows(w.firstVisibleIndex, w.fractional);
       this.pendingJump = null;
       return;
@@ -613,11 +948,39 @@ export class VirtualScroller {
         fractional: this.pendingAnchor.fraction,
       };
     }
+    return this.proportionalWindow(scrollTop);
+  }
+
+  /** scrollTop -> anchor by the proportional map (scrollbar position). */
+  private proportionalWindow(scrollTop: number) {
     const maxFirst = Math.max(0, this.totalLines - this.visibleCount);
     const exact = this.fractionFromScrollTop(scrollTop) * maxFirst;
     const firstVisibleIndex = Math.floor(exact);
     const fractional = exact - firstVisibleIndex;
     return { firstVisibleIndex, fractional };
+  }
+
+  /** Window from the anchor; reads scrollTop only when there is no anchor. */
+  private currentWindow() {
+    if (this.pendingAnchor) {
+      return { firstVisibleIndex: this.pendingAnchor.index, fractional: this.pendingAnchor.fraction };
+    }
+    return this.proportionalWindow(this.viewport.scrollTop || 0);
+  }
+
+  /** Last row index that is (partly) on screen for this window. */
+  private visibleEnd(firstVisibleIndex: number, fractional: number): number {
+    const vh = this.effectiveClientHeight();
+    if (!this.wordWrap) {
+      return Math.min(this.totalLines - 1, firstVisibleIndex + Math.ceil(vh / this.lineHeight + fractional));
+    }
+    let covered = -fractional * this.heightOf(firstVisibleIndex);
+    let i = firstVisibleIndex;
+    while (i < this.totalLines - 1 && covered + this.heightOf(i) < vh) {
+      covered += this.heightOf(i);
+      i++;
+    }
+    return i;
   }
 
   /** Mount enough rows to cover the viewport in pixels (wrap-aware). */
@@ -663,10 +1026,91 @@ export class VirtualScroller {
     }
 
     this.recalculateVisible();
-    this.currentScrollTop = this.viewport.scrollTop;
-    const { firstVisibleIndex, fractional } = this.windowFromScrollTop(this.viewport.scrollTop);
+    // Resize / wrap toggle / new metrics change the bottom anchor.
+    if (this.anchorAtBottom) {
+      this.pendingAnchor = this.bottomAnchor();
+      this.applyPendingAnchor();
+    }
+    const { firstVisibleIndex, fractional } = this.currentWindow();
     const { startIdx, endIdx } = this.indexWindow(firstVisibleIndex, fractional);
+    const visEnd = this.visibleEnd(firstVisibleIndex, fractional);
 
+    // A forced rebuild (resize, wrap toggle, metrics) does not change line
+    // content: keep the data of mounted rows so the rebuild needs no fetch.
+    if (force) {
+      for (const [idx, node] of this.renderedNodes) {
+        const data = this.rowData.get(node);
+        if (data) this.cacheLine(idx, data);
+      }
+    }
+
+    let missingFirst = -1;
+    let missingLast = -1;
+    let visibleMissing = false;
+    for (let i = startIdx; i <= endIdx; i++) {
+      if (!force && this.renderedNodes.has(i)) continue;
+      if (this.lineCache.has(i)) continue;
+      if (missingFirst < 0) missingFirst = i;
+      missingLast = i;
+      if (i >= firstVisibleIndex && i <= visEnd) visibleMissing = true;
+    }
+
+    if (!visibleMissing) {
+      // Every visible row is available: show the frame now. Missing buffer
+      // rows (off screen) are fetched in the background below.
+      this.buildFrame(startIdx, endIdx, force);
+      if (missingFirst < 0) return;
+    } else if (force) {
+      // Data for visible rows is not loaded yet. Do not touch the DOM: the
+      // previous frame stays on screen until the fetch completes (removing
+      // rows first shows an empty viewport for one IPC round-trip).
+      this.pendingForce = true;
+    }
+
+    if (this.fetchInFlight) {
+      this.pendingRender = true;
+      return;
+    }
+
+    // Fetch ahead: a fast wheel/drag then mostly hits the cache.
+    const extra = Math.max(this.bufferCount * 4, this.visibleCount * 3);
+    const fetchStart = Math.max(0, missingFirst - extra);
+    const fetchEnd = Math.min(this.totalLines - 1, missingLast + extra);
+    const fetchCount = fetchEnd - fetchStart + 1;
+    const epoch = this.cacheEpoch;
+
+    this.fetchInFlight = true;
+    let failed = false;
+    this.fetchCallback(fetchStart, fetchCount).then((lines) => {
+      // The document changed while the fetch ran (tab switch, new search).
+      if (epoch !== this.cacheEpoch) return;
+      for (let i = 0; i < fetchCount; i++) {
+        // A missing entry is cached as null: without it, a short reply
+        // would make every next render fetch the same range again.
+        this.cacheLine(fetchStart + i, lines[i] ?? null);
+      }
+    }).catch((err) => {
+      failed = true;
+      if (epoch === this.cacheEpoch) {
+        console.error('Failed to fetch log lines for virtual render:', err);
+        showToast(String((err as any)?.message ?? err), 'error');
+      }
+    }).finally(() => {
+      this.fetchInFlight = false;
+      const again = this.pendingRender || !failed;
+      this.pendingRender = false;
+      if (!again) return;
+      const f = this.pendingForce;
+      this.pendingForce = false;
+      // Re-derive the window from the current scroll position: the user can
+      // scroll while the fetch runs. Rows in the cache now render at once.
+      this.render(f);
+    });
+  }
+
+  /** Replace the mounted rows with the rows of [startIdx, endIdx] in one pass.
+   *  All data for the window must be in renderedNodes or lineCache. */
+  private buildFrame(startIdx: number, endIdx: number, force: boolean) {
     const gen = ++this.generation;
 
     for (const [idx, node] of this.renderedNodes.entries()) {
@@ -674,120 +1118,124 @@ export class VirtualScroller {
         this.recycleRowNode(idx, node);
       }
     }
-    this.positionRows(firstVisibleIndex, fractional);
 
-    if (this.fetchInFlight) {
-      this.pendingRender = true;
-      return;
+    let keptMin = Infinity;
+    let keptMax = -Infinity;
+    for (const idx of this.renderedNodes.keys()) {
+      if (idx < keptMin) keptMin = idx;
+      if (idx > keptMax) keptMax = idx;
     }
 
-    const missingIndices: number[] = [];
+    const above = document.createDocumentFragment();
+    const below = document.createDocumentFragment();
+    const created = new Map<number, HTMLElement>();
+    let gapFill = false;
     for (let i = startIdx; i <= endIdx; i++) {
-      if (!this.renderedNodes.has(i)) missingIndices.push(i);
-    }
-    if (missingIndices.length === 0) {
-      this.applyPendingAnchor();
-      const w = this.windowFromScrollTop(this.viewport.scrollTop);
-      this.positionRows(w.firstVisibleIndex, w.fractional);
-      this.applyHighlighting();
-      this.applySelectionStyle();
-      this.scheduleMeasureContentWidth();
-      return;
-    }
-
-    const fetchStart = missingIndices[0];
-    const fetchCount = missingIndices[missingIndices.length - 1] - fetchStart + 1;
-
-    this.fetchInFlight = true;
-    this.fetchCallback(fetchStart, fetchCount).then((lines) => {
-      if (gen !== this.generation) return;
-
-      const fragment = document.createDocumentFragment();
-      const win = this.windowFromScrollTop(this.viewport.scrollTop);
-      const { startIdx: startIdx2, endIdx: endIdx2 } = this.indexWindow(win.firstVisibleIndex, win.fractional);
-
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const logicalIndex = fetchStart + i;
-        if (logicalIndex < startIdx2 || logicalIndex > endIdx2) continue;
-        if (this.renderedNodes.has(logicalIndex)) continue;
-
-        const rowNode = this.createRowNode();
-        const h = this.wordWrap ? this.estimateHeight(line.content ?? '') : this.lineHeight;
-        if (this.wordWrap) this.rememberHeight(logicalIndex, h);
-
-        const unit = this.wordWrap ? this.avgHeight : this.lineHeight;
-        const rowTop = (logicalIndex - win.firstVisibleIndex) * unit - win.fractional * unit;
-        rowNode.style.top = `${rowTop}px`;
-        rowNode.style.height = this.wordWrap ? 'auto' : `${this.lineHeight}px`;
-        rowNode.style.minHeight = `${h}px`;
-        rowNode.style.overflow = this.wordWrap ? 'visible' : '';
-
-        const numEl = rowNode.children[0] as HTMLElement;
-        const textEl = rowNode.children[1] as HTMLElement;
-        const sourceIndex = line.index;
-        numEl.textContent = String(sourceIndex + 1);
-        // Logical index in this scroller (match index in filter pane, line index in main).
-        rowNode.dataset.index = String(logicalIndex);
-        rowNode.dataset.sourceIndex = String(sourceIndex);
-        // Only explicit false marks context neighbors (Go zero-value must not dim main log).
-        const isContext = (line as any).is_match === false || (line as any).isMatch === false;
-        rowNode.classList.toggle('context-line', isContext);
-
-        const raw = line.content ?? '';
-        this.rowRawContent.set(rowNode, raw);
-        const hlKey = `${sourceIndex}\0${this.currentSearchQuery}`;
-        if (this.highlightTerms.length > 0) {
-          const all = [{ q: this.currentSearchQuery, cls: 'search-highlight', isRegex: false }, ...this.highlightTerms].filter((t) => t.q);
-          textEl.innerHTML = LogHighlighter.highlightLineMulti(raw, all);
-        } else {
-          textEl.innerHTML = LogHighlighter.highlightLine(raw, this.currentSearchQuery);
-        }
-        this.rowHighlightKey.set(rowNode, hlKey);
-
-        rowNode.onclick = (e) => {
-          // Modifier clicks are handled by attachSelectionListeners (range / toggle).
-          if (e.shiftKey || e.ctrlKey || e.metaKey) return;
-          this.onRowClickCallback?.(logicalIndex);
-        };
-
-        this.renderedNodes.set(logicalIndex, rowNode);
-        fragment.appendChild(rowNode);
+      if (this.renderedNodes.has(i)) continue;
+      const line = this.lineCache.get(i);
+      if (!line) continue;
+      const rowNode = this.createRowNode();
+      this.fillRow(rowNode, i, line);
+      this.renderedNodes.set(i, rowNode);
+      created.set(i, rowNode);
+      if (i < keptMin) above.appendChild(rowNode);
+      else if (i > keptMax) below.appendChild(rowNode);
+      else {
+        gapFill = true;
+        below.appendChild(rowNode);
       }
+    }
+    if (created.size > 0) {
+      // Keep DOM order = line order (native selection) without moving the
+      // rows that are already mounted: new rows go before or after them.
+      const first = this.contentContainer.firstChild;
+      if (first) this.contentContainer.insertBefore(above, first);
+      else this.contentContainer.appendChild(above);
+      this.contentContainer.appendChild(below);
+      if (gapFill) this.ensureDomOrder();
+    }
 
-      this.contentContainer.appendChild(fragment);
-      this.ensureDomOrder();
-      this.applyPendingAnchor();
-      const win2 = this.windowFromScrollTop(this.viewport.scrollTop);
-      this.positionRows(win2.firstVisibleIndex, win2.fractional);
+    this.applyPendingAnchor();
+    const w = this.currentWindow();
+    this.positionRows(w.firstVisibleIndex, w.fractional);
 
-      // Refine measured row heights (wrap) then continue any jump so both
-      // wrap and non-wrap land on the target after async fetches.
-      const anchorIdx = win.firstVisibleIndex;
-      const anchorFrac = win.fractional;
+    // Refine measured row heights (wrap) then continue any jump so both
+    // wrap and non-wrap land on the target after the rows are mounted.
+    if (created.size > 0 || this.pendingJump) {
       requestAnimationFrame(() => {
         if (gen !== this.generation) return;
-        if (this.wordWrap) {
-          this.refineMeasuredHeights(anchorIdx, anchorFrac);
+        if (this.wordWrap && created.size > 0) {
+          this.refineMeasuredHeights(w.firstVisibleIndex, w.fractional, created);
         }
         this.continuePendingJump();
       });
+    }
 
+    if (force || created.size > 0) {
       this.applyHighlighting();
       this.applySelectionStyle();
-      this.scheduleMeasureContentWidth();
-    }).catch((err) => {
-      if (gen === this.generation) {
-        console.error('Failed to fetch log lines for virtual render:', err);
-        showToast(String((err as any)?.message ?? err), 'error');
-      }
-    }).finally(() => {
-      this.fetchInFlight = false;
-      if (this.pendingRender) {
-        this.pendingRender = false;
-        this.render();
-      }
-    });
+    }
+    this.scheduleMeasureNewRows([...created.values()]);
+  }
+
+  private fillRow(rowNode: HTMLElement, logicalIndex: number, line: LogLineData) {
+    const raw = line.content ?? '';
+    const h = this.wordWrap ? this.estimateHeight(raw) : this.lineHeight;
+    if (this.wordWrap && !this.heightCache.has(logicalIndex)) this.rememberHeight(logicalIndex, h);
+
+    rowNode.style.height = this.wordWrap ? 'auto' : `${this.lineHeight}px`;
+    rowNode.style.minHeight = this.wordWrap ? `${this.heightOf(logicalIndex)}px` : '';
+    rowNode.style.overflow = this.wordWrap ? 'visible' : '';
+    // Pooled node: forget the offsets written for its previous line.
+    this.rowTop.delete(rowNode);
+    if (this.wordWrap) this.rowMinH.set(rowNode, this.heightOf(logicalIndex));
+    else this.rowMinH.delete(rowNode);
+
+    const numEl = rowNode.children[0] as HTMLElement;
+    const textEl = rowNode.children[1] as HTMLElement;
+    const sourceIndex = line.index;
+    numEl.textContent = String(sourceIndex + 1);
+    // Logical index in this scroller (match index in filter pane, line index in main).
+    rowNode.dataset.index = String(logicalIndex);
+    rowNode.dataset.sourceIndex = String(sourceIndex);
+    // Only explicit false marks context neighbors (Go zero-value must not dim main log).
+    const isContext = (line as any).is_match === false || (line as any).isMatch === false;
+    rowNode.classList.toggle('context-line', isContext);
+
+    this.rowRawContent.set(rowNode, raw);
+    this.rowData.set(rowNode, line);
+    const hlKey = `${sourceIndex}\0${this.currentSearchQuery}`;
+    if (this.highlightTerms.length > 0) {
+      const all = [{ q: this.currentSearchQuery, cls: 'search-highlight', isRegex: false }, ...this.highlightTerms].filter((t) => t.q);
+      textEl.innerHTML = LogHighlighter.highlightLineMulti(raw, all);
+    } else {
+      textEl.innerHTML = LogHighlighter.highlightLine(raw, this.currentSearchQuery);
+    }
+    this.rowHighlightKey.set(rowNode, hlKey);
+
+    rowNode.onclick = (e) => {
+      // Modifier clicks are handled by attachSelectionListeners (range / toggle).
+      if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+      this.onRowClickCallback?.(logicalIndex, sourceIndex);
+    };
+  }
+
+  private cacheLine(index: number, line: LogLineData | null) {
+    this.lineCache.delete(index);
+    this.lineCache.set(index, line);
+    if (this.lineCache.size <= VirtualScroller.LINE_CACHE_MAX) return;
+    // Map keeps insertion order: the first keys are the oldest entries.
+    let excess = this.lineCache.size - VirtualScroller.LINE_CACHE_MAX;
+    for (const key of this.lineCache.keys()) {
+      if (excess-- <= 0) break;
+      this.lineCache.delete(key);
+    }
+  }
+
+  /** Discard cached line data. Mounted rows stay until the next fetch replaces them. */
+  public invalidateLineCache() {
+    this.lineCache.clear();
+    this.cacheEpoch++;
   }
 
   private recalculateVisible() {
@@ -810,17 +1258,29 @@ export class VirtualScroller {
     sample.remove();
     if (height > 0) {
       this.lineHeight = Math.round(height);
-      document.documentElement.style.setProperty('--line-height', `${this.lineHeight}px`);
+      this.setLineHeightVar();
     }
   }
 
   private onResize() {
+    const { widthChanged } = this.measureViewport();
+    const prevLine = this.lineHeight;
     this.measureLineHeight();
     this.measureCharWidth();
-    if (this.wordWrap) this.heightCache.clear();
+    // Only a new width (or font) changes wrapped heights and row content
+    // width; a height change (splitter, panel) only shows more or fewer rows.
+    const rebuild = widthChanged || this.lineHeight !== prevLine;
+    if (this.wordWrap && rebuild) this.heightCache.clear();
     this.updateLayout();
     this.recalculateVisible();
-    this.render(true);
+    if (this.jumpTarget !== null && this.jumpTarget < this.totalLines && !this.anchorAtBottom) {
+      // E.g. a result clicked in results-only mode jumped a hidden (zero-height)
+      // log pane: place the target at the jump position for the new height.
+      this.pendingAnchor = this.anchorAboveTarget(this.jumpTarget, VirtualScroller.JUMP_VIEWPORT_FRACTION);
+      if (this.wordWrap) this.pendingJump = { index: this.jumpTarget, passes: VirtualScroller.MAX_JUMP_PASSES };
+      this.applyPendingAnchor();
+    }
+    this.render(rebuild);
   }
 
   private onScroll() {
@@ -829,18 +1289,40 @@ export class VirtualScroller {
     if (!isAtBottom && this.onScrollPauseCallback) {
       this.onScrollPauseCallback();
     }
-    if (this.suppressScrollEvent) return;
-    // User-driven scroll — drop pending restore and report content anchor.
-    this.pendingScrollTop = null;
-    this.pendingAnchor = null;
-    this.pendingJump = null;
-    if (this.onScrollPositionCallback) {
-      if (this.scrollPosRaf) cancelAnimationFrame(this.scrollPosRaf);
-      this.scrollPosRaf = requestAnimationFrame(() => {
-        this.scrollPosRaf = 0;
-        this.onScrollPositionCallback?.(this.getViewAnchor());
-      });
+    const st = this.viewport.scrollTop || 0;
+    const expected = this.expectedScrollTop;
+    this.expectedScrollTop = null;
+    const programmatic = expected !== null && Math.abs(st - expected) <= 1;
+    const verticalMoved = Math.abs(st - this.lastKnownScrollTop) > 0.5;
+    this.lastKnownScrollTop = st;
+    // A horizontal-only scroll (also scrollLeft = 0 on a document reset)
+    // does not change the vertical position: keep the jump/restore anchor.
+    if (!programmatic && !verticalMoved) return;
+    if (!programmatic) {
+      // Native scroll (scrollbar drag, middle-click autoscroll): the
+      // scrollbar position maps to the document proportionally. The edges
+      // map exactly, so a drag to the end shows the last line in full.
+      this.pendingScrollTop = null;
+      this.pendingJump = null;
+      this.jumpTarget = null;
+      this.cancelSmooth();
+      const maxScrollTop = Math.max(0, this.scrollSpacerHeight - this.effectiveClientHeight());
+      if (st <= 0) {
+        this.pendingAnchor = { index: 0, fraction: 0 };
+        this.anchorAtBottom = false;
+      } else if (st >= maxScrollTop - 1) {
+        this.pendingAnchor = this.bottomAnchor();
+        this.anchorAtBottom = true;
+      } else {
+        const w = this.proportionalWindow(st);
+        this.pendingAnchor = { index: w.firstVisibleIndex, fraction: w.fractional };
+        this.anchorAtBottom = false;
+      }
     }
+    // Report the anchor for both kinds, so a jump target is saved for the tab.
+    this.schedulePositionReport();
+    // A programmatic write is always followed by a render from its caller.
+    if (programmatic) return;
     if (!this.isRequestPending) {
       this.isRequestPending = true;
       requestAnimationFrame(() => {
@@ -881,6 +1363,7 @@ export class VirtualScroller {
 
   private clear() {
     this.heightCache.clear();
+    this.invalidateLineCache();
     for (const [idx, node] of this.renderedNodes) {
       this.recycleRowNode(idx, node);
     }
@@ -1382,8 +1865,7 @@ export class VirtualScroller {
       // Accelerate slightly when held at the edge so long ranges are reachable.
       const unit = Math.max(this.lineHeight, 16);
       const step = unit * this.selectScrollDir * 1.5;
-      const before = this.viewport.scrollTop || 0;
-      this.viewport.scrollTop = Math.max(0, before + step);
+      this.scrollByPixels(step);
       // Force a layout pass for newly visible rows, then grow the Selection.
       if (this.nativeSelecting) {
         this.render(false);

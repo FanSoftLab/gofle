@@ -72,8 +72,8 @@ Resolve slow indexing, high memory usage, UI lag, and search performance issues.
 
 ### Expected Behavior
 
-- Line-offset index: ~8 bytes per line (int64)
-- 10M lines ≈ 80 MB index
+- Line-offset index: ~2.2 bytes per line for typical logs (~4.2 bytes when lines are longer than ~1 KiB)
+- 10M lines ≈ 22 MB index
 - Log content NOT loaded — only visible lines via `pread`
 - Typical total: 100-300 MB for large files
 

@@ -205,10 +205,24 @@ func readCertStore(path string) (map[string]string, error) {
 	return m, nil
 }
 
-// newCertVerifier returns a tls.Config.VerifyPeerCertificate that pins the
+// pinnedConnVerifier adapts a raw-certificate verifier to
+// tls.Config.VerifyConnection, which also runs on resumed sessions (whose
+// PeerCertificates are restored from the session state).
+func pinnedConnVerifier(verify func([][]byte, [][]*x509.Certificate) error) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		raw := make([][]byte, len(cs.PeerCertificates))
+		for i, c := range cs.PeerCertificates {
+			raw[i] = c.Raw
+		}
+
+		return verify(raw, nil)
+	}
+}
+
+// newCertVerifier returns a verifier that pins the
 // server leaf certificate against the trust store at storePath for the given
 // host. With InsecureSkipVerify=true the standard chain verification is skipped,
-// but VerifyPeerCertificate still runs: a matching fingerprint passes, an absent
+// but the verifier still runs: a matching fingerprint passes, an absent
 // host returns *CertUnknownError, and a differing fingerprint returns
 // *CertMismatchError (potential MITM).
 func newCertVerifier(storePath, host string) func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
@@ -276,7 +290,7 @@ func WriteCertTrust(path, line string) error {
 
 // dialClient connects to the FTP server per cfg: plain, explicit FTPS, or
 // implicit FTPS. For FTPS the control connection uses InsecureSkipVerify with a
-// VerifyPeerCertificate that pins the server certificate (newCertVerifier).
+// VerifyConnection that pins the server certificate (newCertVerifier).
 // Empty TLSMode defaults to "explicit" (FTPS) for security; use "none" to
 // explicitly opt in to plaintext FTP.
 func dialClient(cfg Config) (*ftp.ServerConn, error) {
@@ -305,11 +319,16 @@ func dialClient(cfg Config) (*ftp.ServerConn, error) {
 		store := resolveCertStore(cfg)
 		host := certStoreKey(cfg.Host, port)
 
+		// The pin check runs in VerifyConnection, not VerifyPeerCertificate:
+		// Go skips VerifyPeerCertificate on resumed sessions, and resumption
+		// must stay on because many FTPS servers (vsftpd require_ssl_reuse)
+		// refuse a data connection that does not reuse the control session.
+		// NewLRUClientSessionCache(0) is a cache of the default size, not a
+		// disabled one.
 		tlsCfg := &tls.Config{
-			InsecureSkipVerify:    true,                         //nolint:gosec // TLS verification is delegated to VerifyPeerCertificate cert pinning
-			VerifyPeerCertificate: newCertVerifier(store, host), //nolint:gosec // session resumption disabled via ClientSessionCache
-			ServerName:            cfg.Host,
-			// Disable session resumption to avoid bypassing VerifyPeerCertificate
+			InsecureSkipVerify: true, //nolint:gosec // TLS verification is delegated to the VerifyConnection cert pin
+			VerifyConnection:   pinnedConnVerifier(newCertVerifier(store, host)),
+			ServerName:         cfg.Host,
 			ClientSessionCache: tls.NewLRUClientSessionCache(0),
 		}
 		if cfg.TLSMode == "explicit" {

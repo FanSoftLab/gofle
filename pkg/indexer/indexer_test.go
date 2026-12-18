@@ -748,7 +748,7 @@ func TestUpdateIndexRetriesAfterFailedRebuild(t *testing.T) {
 	// Simulate the state a rebuild whose scan failed leaves behind: invalidated
 	// table, fileSize already equal to the file on disk, retry flag set.
 	idx.mu.Lock()
-	idx.offsets = nil
+	idx.offsets = offsetTable{}
 	idx.rebuildPending = true
 	idx.mu.Unlock()
 
@@ -1049,7 +1049,11 @@ func TestAppendLineOffsetsWithLevelsReusesPooledReader(t *testing.T) {
 	const content = "ERROR one\nWARN two\nplain three\n"
 
 	scan := func(r io.Reader) ([]int64, []LevelCount, error) {
-		return appendLineOffsetsWithLevels(r, []int64{0}, []LevelCount{{LineIndex: 0}}, 0, int64(len(content)), "test.log")
+		t := newOffsetTable(0)
+		t.append(0)
+		lc, err := appendLineOffsetsWithLevels(r, &t, []LevelCount{{LineIndex: 0}}, 0, int64(len(content)), "test.log")
+
+		return t.values(), lc, err
 	}
 
 	offsets1, levelCounts1, err := scan(strings.NewReader(content))

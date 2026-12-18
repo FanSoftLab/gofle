@@ -241,14 +241,14 @@ func TestBodyKeyCoversWrapAndHOffset(t *testing.T) {
 	m.top = 5
 
 	// Warm the memo under the base state.
-	base := m.bodyView()
+	base := m.bodyView().body
 	if base == "" {
 		t.Fatal("empty body")
 	}
 
 	// Toggle word wrap: the body must change (wrapped rows vs clipped rows).
 	m.wordWrap = true
-	wrapped := m.bodyView()
+	wrapped := m.bodyView().body
 	if wrapped == base {
 		t.Error("toggling wordWrap returned the stale memoized body")
 	}
@@ -257,7 +257,7 @@ func TestBodyKeyCoversWrapAndHOffset(t *testing.T) {
 	// (hOffset shifts the visible column window).
 	m.wordWrap = false
 	m.hOffset = 8
-	shifted := m.bodyView()
+	shifted := m.bodyView().body
 	if shifted == base {
 		t.Error("changing hOffset returned the stale memoized body")
 	}
@@ -267,7 +267,7 @@ func TestBodyKeyCoversWrapAndHOffset(t *testing.T) {
 
 	// Restore the base state exactly: the memo may legitimately match base.
 	m.hOffset = 0
-	if m.bodyView() != base {
+	if m.bodyView().body != base {
 		t.Error("restored state should render the original body")
 	}
 }

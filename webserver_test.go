@@ -178,8 +178,41 @@ func TestSaveUploadStoresContent(t *testing.T) {
 		t.Fatalf("content = %q, want %q", got, "uploaded bytes\n")
 	}
 
-	if err := os.Remove(path); err != nil {
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
 		t.Fatalf("cleanup: %v", err)
+	}
+}
+
+// Two uploads with the same name land in separate private directories and
+// keep the original basename; neither overwrites the other.
+func TestSaveUploadIsolatesSameName(t *testing.T) {
+	a, err := saveUpload(strings.NewReader("first"), "app.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(a)) })
+
+	b, err := saveUpload(strings.NewReader("second"), "app.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(b)) })
+
+	if a == b || filepath.Base(a) != "app.log" || filepath.Base(b) != "app.log" {
+		t.Fatalf("paths %q %q: want distinct paths named app.log", a, b)
+	}
+
+	if got, _ := os.ReadFile(a); string(got) != "first" {
+		t.Fatalf("first upload overwritten: %q", got)
+	}
+
+	info, err := os.Stat(filepath.Dir(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if perm := info.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("upload dir perm = %o, want 700", perm)
 	}
 }
 
@@ -199,7 +232,7 @@ func TestSaveUploadRejectsPathTraversal(t *testing.T) {
 		if err == nil {
 			t.Errorf("saveUpload(%q) = %q, want error", name, path)
 			if path != "" {
-				_ = os.Remove(path)
+				_ = os.RemoveAll(filepath.Dir(path))
 			}
 
 			continue
@@ -251,7 +284,7 @@ func TestHandleUploadLargeFileSpillsToDisk(t *testing.T) {
 	// Exercise the same middleware chain the server installs so the
 	// MaxBytesReader wrapper is part of the path.
 	w := httptest.NewRecorder()
-	withCORS(http.HandlerFunc(api.handleUpload)).ServeHTTP(w, r)
+	limitBody(http.HandlerFunc(api.handleUpload)).ServeHTTP(w, r)
 
 	if w.Code != 200 {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())

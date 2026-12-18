@@ -154,6 +154,17 @@ type model struct {
 	// ↑/↓/pgup/pgdn/home/end extends the selection across the gap.
 	selActive bool
 	selAnchor int64
+	// A mouse drag selects selAnchor..selHead (the row under the pointer)
+	// instead of selAnchor..m.top: scrolling must not move a mouse selection.
+	selByMouse bool
+	selHead    int64
+
+	// Mouse capture (M toggles; persisted as cli_mouse) and the state of the
+	// current press: what is being dragged and the last click, for
+	// double-click detection.
+	mouseOn   bool
+	drag      mouseDrag
+	lastClick clickRecord
 
 	// Split view (s to toggle): a two-pane layout showing the log on the left
 	// and the search-result list on the right. splitFocus picks which pane the
@@ -271,6 +282,9 @@ func (m model) selectionBounds() (lo, hi int64, ok bool) {
 	}
 
 	lo, hi = m.selAnchor, m.top
+	if m.selByMouse {
+		hi = m.selHead
+	}
 	if hi < lo {
 		lo, hi = hi, lo
 	}
@@ -385,9 +399,8 @@ func (m model) matchCursorVisibleFrom(startIndex int) bool {
 		return false
 	}
 	gutterW := shared.MaxLineNumWidth(m.idx.TotalLines())
-	// Approximate content width; exact split width is not required for the
-	// visibility test — we only need a consistent wrap budget.
-	avail := max(m.width/2-gutterW-3, 1)
+	// Same wrap budget as resultRows, so the test matches the rendered rows.
+	avail := max(m.resultsPaneWidth()-gutterW-3, 1)
 	rows := 0
 	for i := startIndex; i < len(m.matches); i++ {
 		ln := m.matches[i]
@@ -616,19 +629,16 @@ func (m *model) clampViewport() {
 	}
 }
 
-// logPaneWidth returns the width (in cells) of the log/content pane that the
-// scrolling logic should account for. In split view that is the left pane width;
-// otherwise the full terminal width.
+// logPaneWidth returns the content width (gutter included) of the log pane.
+// It is the width the renderer wraps to, so wrap-row counts match the rows on
+// screen.
 func (m model) logPaneWidth() int {
-	if m.splitView {
-		available := max(m.width-2, 4)
+	return max(m.buildLayout().logW, 1)
+}
 
-		leftW := max(available/2-1, 1)
-
-		return leftW
-	}
-
-	return m.width
+// resultsPaneWidth returns the content width of the results pane (split view).
+func (m model) resultsPaneWidth() int {
+	return max(m.buildLayout().resW, 1)
 }
 
 // wrapStamp captures everything that changes wrap-row counts: window
@@ -636,11 +646,13 @@ func (m model) logPaneWidth() int {
 // generation (a rotation rebuild can change line content without changing
 // the total line count).
 type wrapStamp struct {
-	width      int
-	splitView  bool
+	width      int // log pane width from buildLayout (split already applied)
 	totalLines int64
 	wordWrap   bool
 	gen        uint64
+	// The file: two sessions with the same width and line count must not
+	// share wrap counts.
+	idx *indexer.FileIndexer
 }
 
 // The wrap-count cache is package-scoped for the same reason as the view
@@ -674,11 +686,11 @@ func (m model) wrapRows(ln int64) int {
 	defer wrapCacheMu.Unlock()
 
 	st := wrapStamp{
-		width:      m.width,
-		splitView:  m.splitView,
+		width:      m.logPaneWidth(),
 		totalLines: m.idx.TotalLines(),
 		wordWrap:   m.wordWrap,
 		gen:        m.idx.Generation(),
+		idx:        m.idx,
 	}
 
 	if !wrapCacheSet || wrapCacheStamp != st {
@@ -749,8 +761,9 @@ func (m model) followTick() (tea.Model, tea.Cmd) {
 	}
 
 	if n > 0 && m.tailOn {
-		last := max(m.lastLine(), 0)
-		m.top = last
+		// The last screenful, not the last line at the top: top = lastLine
+		// left one row of content and an empty pane below it.
+		m.scrollToEnd()
 	}
 
 	return m, tick()

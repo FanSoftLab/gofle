@@ -47,8 +47,11 @@ archives:
       {{- if .Arm }}v{{ .Arm }}{{ end }}
     files:
       - LICENSE.md
+      - LICENSES.md
       - README.md
       - CHANGELOG.md
+      # Third-party license texts (MIT/BSD/Apache notices, OFL for fonts).
+      - third_party/licenses/**/*
 
 release:
   github:

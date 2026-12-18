@@ -148,6 +148,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     };
     mainScroller.setOnScrollPosition((a) => persistActiveScroll('main', a));
+
+    // A jump in the log (result click, F3, goto line, "go to line" menu) pauses
+    // follow: otherwise the next tail poll scrolls the log back to the end.
+    const pauseFollow = () => {
+        if (!ctx.activeTabId || !ctx.tabs.has(ctx.activeTabId)) return;
+        const tab = ctx.tabs.get(ctx.activeTabId)!;
+        if (!tab.autoScroll) return;
+        tab.autoScroll = false;
+        ctx.btnFollow.classList.remove('active');
+        ctx.statusTailText.textContent = t('status_tail_paused');
+        mainScroller.setAutoScroll(false);
+        const api = getApi();
+        if (api) api.SetAutoScroll(ctx.activeTabId, false);
+    };
+    mainScroller.setOnJump(pauseFollow);
     filterScroller.setOnScrollPosition((a) => persistActiveScroll('filter', a));
 
     ctx.mainScroller = mainScroller;
@@ -276,13 +291,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Filter row click bound after navigateMatch (see bindFilterRowClick).
     const bindFilterRowClick = () => {
-        filterScroller.setOnRowClick(async (matchIndex) => {
+        filterScroller.setOnRowClick(async (matchIndex, sourceIndex) => {
             if (matchIndex < 0) return;
             filterScroller.setHighlightedLine(matchIndex);
             if (ctx.activeTabId && ctx.tabs.has(ctx.activeTabId)) {
                 const tab = ctx.tabs.get(ctx.activeTabId)!;
                 tab.currentMatchIndex = matchIndex;
                 updateSearchNavState();
+            }
+            // The row already carries its file line: jump at once, without an
+            // IPC round-trip (a slow reply could also land after a later click).
+            if (sourceIndex >= 0) {
+                mainScroller.scrollToIndex(sourceIndex);
+                return;
             }
             const api = getApi();
             if (!api || !ctx.activeTabId) return;
@@ -1063,6 +1084,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         followScrollTimer = window.setTimeout(() => {
             followScrollTimer = undefined;
+            // Follow may have been paused (jump) since the timer was set.
+            const tab = ctx.activeTabId ? ctx.tabs.get(ctx.activeTabId) : undefined;
+            if (!tab?.autoScroll) return;
             mainScroller.scrollToBottom();
         }, 100);
     };
@@ -1440,7 +1464,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // Match navigation (F3 / Alt+arrows) — useful while search is focused.
-        if (e.key === 'F3' || (e.altKey && e.key === 'ArrowDown')) {
+        // Shift is checked here: otherwise Shift+F3 also matches and goes forward.
+        if ((e.key === 'F3' && !e.shiftKey) || (e.altKey && e.key === 'ArrowDown')) {
             e.preventDefault();
             ctx.btnNavNext.click();
             return;

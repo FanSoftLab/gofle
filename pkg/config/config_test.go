@@ -367,7 +367,7 @@ func sampleSession() SavedSession {
 
 func TestSaveGetSavedSessionRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &AppConfig{configDir: dir, SaveTabsExit: true}
+	cfg := &AppConfig{configDir: dir, SaveTabsExit: true, SecretKey: "k"}
 
 	want := sampleSession()
 	if err := cfg.SaveSession(want); err != nil {
@@ -376,7 +376,7 @@ func TestSaveGetSavedSessionRoundTrip(t *testing.T) {
 
 	// Re-read from disk through a fresh config to prove persistence, not just
 	// the in-memory copy.
-	reloaded := &AppConfig{configDir: dir, SaveTabsExit: true}
+	reloaded := &AppConfig{configDir: dir, SaveTabsExit: true, SecretKey: "k"}
 	reloaded.loadSavedSession()
 
 	got := reloaded.GetSavedSession()
@@ -666,9 +666,10 @@ func TestEncryptSSHSecretsNilInput(t *testing.T) {
 }
 
 func TestEncryptSSHSecretsFailureBlanksField(t *testing.T) {
-	// With empty secret key, encryption still works (uses Argon2id of empty string)
-	// So we test that the function handles the case gracefully
-	cfg := &AppConfig{SecretKey: "", SecretSalt: "00000000000000000000000000000000"}
+	// Without a master key (e.g. the OS credential store is unreachable this
+	// run) encryption fails, and every field is blanked rather than written
+	// as plaintext.
+	cfg := &AppConfig{SecretKey: ""}
 	summary := &SSHConfigSummary{
 		Host:     "h",
 		Port:     22,
@@ -680,14 +681,9 @@ func TestEncryptSSHSecretsFailureBlanksField(t *testing.T) {
 	if result == nil {
 		t.Fatal("expected non-nil result")
 	}
-	// With empty key, encryption still succeeds (uses Argon2id of "")
-	// So fields should be encrypted, not blanked
-	if result.Username == "" {
-		t.Fatal("expected encrypted Username")
-	}
 
-	if result.Password == "" {
-		t.Fatal("expected encrypted Password")
+	if result.Username != "" || result.Password != "" {
+		t.Fatalf("expected blanked fields without a key, got %+v", result)
 	}
 }
 
@@ -1088,5 +1084,43 @@ func TestSavePersistsHistory(t *testing.T) {
 	cmdHist := reloaded.GetInputHistory("command")
 	if len(cmdHist) != 1 || cmdHist[0] != "open file.log" {
 		t.Fatalf("command history not persisted: %v", cmdHist)
+	}
+}
+
+// cli_mouse defaults to on, survives a save/load round trip, and a settings
+// file written before the field existed (no key) keeps the default.
+func TestCLIMouseSetting(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.CLIMouse {
+		t.Fatal("expected CLIMouse default true")
+	}
+
+	cfg.CLIMouse = false
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	cfg2, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg2.CLIMouse {
+		t.Fatal("expected CLIMouse false after round trip")
+	}
+
+	path := filepath.Join(cfg2.configDir, settingsFileNm)
+	if err := os.WriteFile(path, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	cfg3, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg3.CLIMouse {
+		t.Fatal("expected CLIMouse default true when the key is missing")
 	}
 }

@@ -156,7 +156,7 @@ Complete reference of all keyboard shortcuts for efficient GoFLE usage.
 
 Shortcuts are **not currently customizable**. They are hardcoded in:
 - GUI: `frontend/src/main.ts` and component files
-- CLI: `cmd/gofle/internal/viewer/*.go`
+- CLI: `cmd/gofle/internal/tui/*.go`
 
 ## Related Information
 

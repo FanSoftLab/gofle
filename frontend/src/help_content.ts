@@ -670,23 +670,35 @@ export type LicenseEntry = {
   license: string;
 };
 
+// LICENSE_ENTRIES lists what ships inside GoFLE: the Go runtime, direct Go
+// dependencies, the platform modules behind the credential store and the
+// WebView, and the bundled fonts and icons. Build tools (Vite, TypeScript) are
+// not shipped. Keep in step with LICENSES.md, which also lists the transitive
+// Go modules.
 export const LICENSE_ENTRIES: LicenseEntry[] = [
-  { name: 'wails/v2', url: 'https://github.com/wailsapp/wails', license: 'MIT' },
+  { name: 'Go (standard library, runtime)', url: 'https://go.dev/', license: 'BSD-3-Clause' },
+  { name: 'wailsapp/wails/v2', url: 'https://github.com/wailsapp/wails', license: 'MIT' },
+  { name: 'wailsapp/go-webview2 (Windows)', url: 'https://github.com/wailsapp/go-webview2', license: 'MIT' },
+  { name: 'gorilla/websocket', url: 'https://github.com/gorilla/websocket', license: 'BSD-2-Clause' },
+  { name: 'zalando/go-keyring', url: 'https://github.com/zalando/go-keyring', license: 'MIT' },
+  { name: 'godbus/dbus (Linux)', url: 'https://github.com/godbus/dbus', license: 'BSD-2-Clause' },
+  { name: 'danieljoos/wincred (Windows)', url: 'https://github.com/danieljoos/wincred', license: 'MIT' },
+  { name: 'jlaffaye/ftp', url: 'https://github.com/jlaffaye/ftp', license: 'ISC' },
+  { name: 'golang.org/x/crypto', url: 'https://pkg.go.dev/golang.org/x/crypto', license: 'BSD-3-Clause' },
+  { name: 'golang.org/x/sync', url: 'https://pkg.go.dev/golang.org/x/sync', license: 'BSD-3-Clause' },
+  { name: 'golang.org/x/term', url: 'https://pkg.go.dev/golang.org/x/term', license: 'BSD-3-Clause' },
+  { name: 'golang.org/x/sys, x/net, x/text', url: 'https://pkg.go.dev/golang.org/x/sys', license: 'BSD-3-Clause' },
   { name: 'charmbracelet/bubbletea', url: 'https://github.com/charmbracelet/bubbletea', license: 'MIT' },
   { name: 'charmbracelet/bubbles', url: 'https://github.com/charmbracelet/bubbles', license: 'MIT' },
   { name: 'charmbracelet/lipgloss', url: 'https://github.com/charmbracelet/lipgloss', license: 'MIT' },
   { name: 'spf13/cobra', url: 'https://github.com/spf13/cobra', license: 'Apache-2.0' },
-  { name: 'jlaffaye/ftp', url: 'https://github.com/jlaffaye/ftp', license: 'ISC' },
-  { name: 'golang.org/x/crypto', url: 'https://pkg.go.dev/golang.org/x/crypto', license: 'BSD-3-Clause' },
-  { name: 'golang.org/x/term', url: 'https://pkg.go.dev/golang.org/x/term', license: 'BSD-3-Clause' },
-  { name: 'golang.org/x/sync', url: 'https://pkg.go.dev/golang.org/x/sync', license: 'BSD-3-Clause' },
   { name: 'mattn/go-runewidth', url: 'https://github.com/mattn/go-runewidth', license: 'MIT' },
-  { name: 'muesli/termenv', url: 'https://github.com/muesli/termenv', license: 'MIT' },
-  { name: 'JetBrains Mono', url: 'https://www.jetbrains.com/lp/mono/', license: 'OFL-1.1' },
-  { name: 'Fira Code', url: 'https://github.com/tonsky/FiraCode', license: 'OFL-1.1' },
-  { name: 'Cascadia Code', url: 'https://github.com/microsoft/cascadia-code', license: 'OFL-1.1' },
-  { name: 'Vite', url: 'https://vitejs.dev/', license: 'MIT' },
-  { name: 'TypeScript', url: 'https://www.typescriptlang.org/', license: 'Apache-2.0' },
+  { name: 'JetBrains Mono (font)', url: 'https://github.com/JetBrains/JetBrainsMono', license: 'OFL-1.1' },
+  { name: 'Fira Code (font)', url: 'https://github.com/tonsky/FiraCode', license: 'OFL-1.1' },
+  { name: 'Cascadia Code (font)', url: 'https://github.com/microsoft/cascadia-code', license: 'OFL-1.1' },
+  { name: 'Medeo Mono (font)', url: 'https://github.com/DNFDEVS/medeo-font', license: 'OFL-1.1' },
+  { name: 'Feather Icons', url: 'https://github.com/feathericons/feather', license: 'MIT' },
+  { name: 'Font Awesome Free (warning icon)', url: 'https://fontawesome.com/license/free', license: 'CC-BY-4.0' },
 ];
 
 export function helpLangFromApp(lang: string): HelpLang {

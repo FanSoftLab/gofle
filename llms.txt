@@ -28,7 +28,7 @@ Depends on `github.com/wailsapp/wails/v2`, `github.com/spf13/cobra`,
 | Path | Summary |
 | --- | --- |
 | `pkg/config` | App settings, recent files, AES-GCM SSH secret encryption, session persistence. Single source of truth for persisted state. |
-| `pkg/indexer` | `FileIndexer`: builds a byte-offset index, random line access via `pread`, live tail (`UpdateIndex`), and a zero-copy `ScanLines` hot path for search. |
+| `pkg/indexer` | `FileIndexer`: builds a compact byte-offset index (`offsetTable`, ~2.2 B/line), random line access via `pread`, live tail (`UpdateIndex`), and a zero-copy `ScanLines` hot path for search. |
 | `pkg/search` | `SearchEngine`: parallel regex/substring search over a line range, case-sensitivity, invert-match; caches the compiled regex for the tail poller. |
 | `pkg/ssh` | `Streamer`: streams a remote file over SSH to a local temp file, tails it every 2 s, verifies host keys via OpenSSH `known_hosts`. |
 | `pkg/remote` | Shared transport contract: `Streamer`/`Lister` interfaces + unified `Config`. `pkg/ssh` and `pkg/ftp` implement these; the app and indexer depend only on `remote`. |
@@ -62,7 +62,10 @@ scroll, `/` search, `n`/`p` match nav, `[`/`]` first/last, `r` results-only,
 - A tab maps 1:1 to a file (local path or `ssh://host:port/path`); re-opening
   focuses the existing tab.
 - `frontend/dist` must exist before any `go build`/`go test` (embedded by Go).
-- SSH secrets are encrypted at rest with AES-GCM; the key lives in `secret.key` (0600).
+- SSH/FTP secrets are encrypted at rest with AES-256-GCM (`v2:` values); the master
+  key lives in the OS credential store (marker `secret.keyring`) or `secret.key` (0600).
+  Stored passwords never go to the frontend: the App layer redacts them
+  (`redactSummary`) and fills them in on connect (`fillStoredSecrets`).
 - The frontend owns the session snapshot (order/groups); Go never rebuilds it.
 - Concurrent access uses `sync.RWMutex` in `App`, `FileIndexer`, `SearchEngine`,
   `AppConfig`; the tail poller runs search without holding `tab.mu`.

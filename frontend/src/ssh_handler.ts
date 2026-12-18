@@ -39,6 +39,10 @@ export class SSHHandler {
     // browseAfterTrust re-opens the browser (instead of opening the file) once
     // the user trusts an unknown host key encountered during listing.
     private browseAfterTrust: boolean = false;
+    // savedLogin is the stored login the form was last filled from. The
+    // backend never sends stored passwords: an empty password field is valid
+    // while the form still names this login, and the backend fills it in.
+    private savedLogin: { protocol: string; host: string; port: number; username: string; hasPassword: boolean } | null = null;
 
     constructor(ctx: AppContext) {
         this.ctx = ctx;
@@ -195,6 +199,11 @@ export class SSHHandler {
             errSSH.classList.add('hidden');
             this.clearFieldState();
         });
+
+        for (const id of ['ssh-host', 'ssh-port', 'ssh-username', 'ssh-protocol']) {
+            document.getElementById(id)?.addEventListener('input', this.updateSavedPasswordHint);
+            document.getElementById(id)?.addEventListener('change', this.updateSavedPasswordHint);
+        }
 
         sshAuthSelect.addEventListener('change', () => {
             this.applyAuthVisibility();
@@ -368,7 +377,7 @@ export class SSHHandler {
         this.markValid(byId('ssh-username'));
 
         if (authType === 'password') {
-            if (!password) {
+            if (!password && !this.formUsesSavedPassword()) {
                 this.markInvalid(byId('ssh-password'), t('err_ssh_password_required'));
                 return;
             }
@@ -494,6 +503,24 @@ export class SSHHandler {
         return el ? el.value.trim() : '';
     }
 
+    // formUsesSavedPassword is true when the form still names the stored login
+    // it was filled from and that login has a stored password.
+    private formUsesSavedPassword(): boolean {
+        const s = this.savedLogin;
+        if (!s || !s.hasPassword) return false;
+        const protocol = (document.getElementById('ssh-protocol') as HTMLSelectElement | null)?.value || 'ssh';
+        const portRaw = this.getFieldValue('ssh-port');
+        const port = portRaw === '' ? s.port : parseInt(portRaw, 10);
+        return protocol === s.protocol && port === s.port
+            && this.getFieldValue('ssh-host') === s.host
+            && this.getFieldValue('ssh-username') === s.username;
+    }
+
+    private updateSavedPasswordHint = () => {
+        const pw = document.getElementById('ssh-password') as HTMLInputElement | null;
+        if (pw) pw.placeholder = this.formUsesSavedPassword() ? t('ssh_password_saved') : '';
+    };
+
     // buildRemoteConfig assembles the protocol-agnostic RemoteConfig contract
     // from the current form fields (used by both submit and the browser). The
     // port defaults to 22 for ssh and 21 for ftp when left blank; the TLS mode
@@ -560,7 +587,7 @@ export class SSHHandler {
 
         if (authType === 'password') {
             const pw = (document.getElementById('ssh-password') as HTMLInputElement).value;
-            if (!pw) {
+            if (!pw && !this.formUsesSavedPassword()) {
                 this.markInvalid(byId('ssh-password'), t('err_ssh_password_required'));
                 return false;
             }
@@ -848,7 +875,15 @@ export class SSHHandler {
         (document.getElementById('ssh-protocol') as HTMLSelectElement).dispatchEvent(new Event('change'));
         (document.getElementById('ssh-auth-type') as HTMLSelectElement).value = f.ssh.auth_type || 'password';
         (document.getElementById('ssh-auth-type') as HTMLSelectElement).dispatchEvent(new Event('change'));
+        // Stored secrets stay in the backend: leave the fields empty and let
+        // the backend fill them in on connect (see formUsesSavedPassword).
         (document.getElementById('ssh-password') as HTMLInputElement).value = f.ssh.password || '';
+        this.savedLogin = {
+            protocol, host: f.ssh.host || '',
+            port: f.ssh.port || (protocol === 'ftp' ? 21 : 22),
+            username: f.ssh.username || '',
+            hasPassword: !!(f.ssh.password || f.ssh.has_password),
+        };
         (document.getElementById('ssh-key-path') as HTMLInputElement).value = f.ssh.key_path || '';
         (document.getElementById('ssh-key-pass') as HTMLInputElement).value = f.ssh.key_passphrase || '';
         (document.getElementById('ssh-remote-path') as HTMLInputElement).value = f.ssh.remote_file_path || '';
@@ -856,6 +891,7 @@ export class SSHHandler {
             (document.getElementById('ssh-tls-mode') as HTMLSelectElement).value = tlsMode;
         }
         this.clearFieldState();
+        this.updateSavedPasswordHint();
     }
 
     // startPathForRecent picks a sensible browser start directory for a saved
@@ -937,7 +973,7 @@ export class SSHHandler {
         // the entry eligible for auto-reopen (F8).
         const hasCreds = f.ssh.auth_type === 'key'
             ? !!(f.ssh.username && f.ssh.key_path)
-            : !!(f.ssh.username && f.ssh.password);
+            : !!(f.ssh.username && (f.ssh.password || f.ssh.has_password));
         if (hasCreds && f.ssh.remote_file_path) {
             try {
                 this.showProgress();

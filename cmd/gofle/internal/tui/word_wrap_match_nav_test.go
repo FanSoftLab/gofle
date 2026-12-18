@@ -90,7 +90,7 @@ func TestWordWrapMatchNavigation(t *testing.T) {
 		}
 
 		// Verify: rendered body actually shows the matched line
-		body := m.bodyView()
+		body := m.bodyView().body
 		hasMatch := strings.Contains(body, fmt.Sprintf("LONG-%03d", mc)) ||
 			strings.Contains(body, fmt.Sprintf("MATCH-short-%03d", mc))
 		if !hasMatch {
@@ -213,7 +213,7 @@ func TestGotoMatchWithWrap(t *testing.T) {
 		}
 
 		// Verify body shows the target line
-		body := m.bodyView()
+		body := m.bodyView().body
 		hasMatch := strings.Contains(body, fmt.Sprintf("LONG-%03d", mc)) ||
 			strings.Contains(body, fmt.Sprintf("MATCH-short-%03d", mc))
 		if !hasMatch {
@@ -279,7 +279,7 @@ func TestResultsPaneEnterWithWrap(t *testing.T) {
 	}
 
 	// Verify: body starts at the target line
-	body := m.bodyView()
+	body := m.bodyView().body
 	if !strings.Contains(body, "LONG-005") {
 		t.Error("rendered body does not start at the jumped-to match")
 	}
@@ -321,7 +321,7 @@ func TestRunGotoWithWrap(t *testing.T) {
 		t.Errorf("topWrap = %d, want 0 after goto", m.topWrap)
 	}
 
-	body := m.bodyView()
+	body := m.bodyView().body
 	if !strings.Contains(body, "LONG-050") {
 		t.Error("rendered body does not start at the goto target")
 	}

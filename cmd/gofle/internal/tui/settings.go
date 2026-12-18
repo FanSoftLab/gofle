@@ -248,10 +248,12 @@ func (m model) settingsFormView() string {
 	b.WriteString("\n\n")
 	for i := 0; i < setFieldCount && i < len(m.settingsForm); i++ {
 		label := fmt.Sprintf("%-18s", setFieldLabels[i]+":")
+		edge := zoneEdge("sf:" + strconv.Itoa(i))
+		b.WriteString(edge)
 		if i == m.settingsFocus {
 			b.WriteString(keyStyle.Render("▸ " + label))
 			b.WriteString(m.settingsForm[i].View())
-			b.WriteString("\n")
+			b.WriteString(edge + "\n")
 			b.WriteString(dimStyle.Render("    " + setFieldHints[i]))
 			b.WriteString("\n")
 		} else {
@@ -262,7 +264,7 @@ func (m model) settingsFormView() string {
 			} else {
 				b.WriteString(val)
 			}
-			b.WriteString("\n")
+			b.WriteString(edge + "\n")
 		}
 	}
 	b.WriteString("\n")

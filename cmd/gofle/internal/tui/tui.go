@@ -31,9 +31,14 @@ type RecentPick struct {
 // RunRecentPicker launches the interactive recent-files picker. It is the
 // interactive equivalent of the in-viewer `o` key, including "b" to browse
 // another file on the same SSH/FTP server.
-func RunRecentPicker(items []config.RecentFileItem) (RecentPick, error) {
+// mouse enables mouse capture (the cli_mouse setting).
+func RunRecentPicker(items []config.RecentFileItem, mouse bool) (RecentPick, error) {
 	m := recentPickerModel{items: items, cursor: 0}
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	if mouse {
+		opts = append(opts, tea.WithMouseCellMotion())
+	}
+	p := tea.NewProgram(m, opts...)
 
 	final, err := p.Run()
 	if err != nil {
@@ -171,7 +176,13 @@ func RunView(parent context.Context, idx *indexer.FileIndexer, se *search.Search
 		m.restoreSessionTabs()
 	}
 
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	// Mouse capture follows the shared setting; key M toggles it at runtime.
+	m.mouseOn = cfg == nil || cfg.CLIMouse
+	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	if m.mouseOn {
+		opts = append(opts, tea.WithMouseCellMotion())
+	}
+	p := tea.NewProgram(m, opts...)
 	final, err := p.Run()
 	cancel()
 

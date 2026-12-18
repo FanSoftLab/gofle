@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -254,7 +253,7 @@ type LineItem struct {
 type FileIndexer struct {
 	filePath string
 	fileSize int64
-	offsets  []int64
+	offsets  offsetTable // compact line-start offsets (offsets.go)
 	// levelCounts stores cumulative level marker counts at regular intervals
 	// (every levelCountInterval lines). Used for O(1) level stats retrieval.
 	levelCounts []LevelCount
@@ -288,8 +287,9 @@ type FileIndexer struct {
 
 // NewFileIndexer opens a log file and builds an in-memory byte-offset index.
 // The file is scanned once to record the start offset of each line, enabling
-// O(1) random access via GetLine and GetLines. The index uses ~8 bytes per line
-// (int64 offset), so a 10M-line file needs ~80 MB for the index.
+// O(1) random access via GetLine and GetLines. The compact offset table
+// (offsets.go) uses ~2.2 bytes per line for typical logs (~4.2 for lines over
+// ~1 KiB), so a 10M-line file needs ~22 MB for the index.
 //
 // The returned FileIndexer holds an open file handle for pread-based reads.
 // Call Close() when done to release the file descriptor.
@@ -336,7 +336,7 @@ func NewFileIndexer(filePath string) (*FileIndexer, error) {
 		filePath: filePath,
 		fileSize: info.Size(),
 		file:     file,
-		offsets:  make([]int64, 0, estimateOffsetCap(info.Size())),
+		offsets:  newOffsetTable(estimateOffsetCap(info.Size())),
 	}
 
 	if err := indexer.buildInitialIndex(); err != nil {
@@ -349,7 +349,7 @@ func NewFileIndexer(filePath string) (*FileIndexer, error) {
 
 	// Release the preallocation slack so a generous line-count estimate doesn't
 	// keep millions of unused int64s alive for the whole process lifetime.
-	indexer.offsets = slices.Clip(indexer.offsets)
+	indexer.offsets.clip()
 
 	return indexer, nil
 }
@@ -377,12 +377,12 @@ func (fi *FileIndexer) buildInitialIndex() error {
 	defer fi.mu.Unlock()
 
 	// Start from a clean slate: a fresh index has no offsets yet.
-	fi.offsets = fi.offsets[:0]
+	fi.offsets.reset()
 	if err := fi.scanIndexUnlocked(fi.fileSize); err != nil {
 		return err
 	}
 
-	fi.offsets = slices.Clip(fi.offsets)
+	fi.offsets.clip()
 
 	return nil
 }
@@ -397,22 +397,21 @@ func (fi *FileIndexer) buildInitialIndex() error {
 // first stashing it on fi.fileSize.
 func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 	startOffset := int64(0)
-	if len(fi.offsets) > 0 {
-		startOffset = fi.offsets[len(fi.offsets)-1]
+	if fi.offsets.len() > 0 {
+		startOffset = fi.offsets.last()
 	}
 
 	if _, err := fi.file.Seek(startOffset, io.SeekStart); err != nil {
 		return fmt.Errorf("failed to seek %s: %w", fi.filePath, err)
 	}
 
-	if len(fi.offsets) == 0 {
-		fi.offsets = append(fi.offsets, 0)
+	if fi.offsets.len() == 0 {
+		fi.offsets.append(0)
 		// Initialize levelCounts with a zero entry at line 0
 		fi.levelCounts = []LevelCount{{LineIndex: 0, Errors: 0, Warns: 0}}
 	}
 
-	offsets, levelCounts, err := appendLineOffsetsWithLevels(fi.file, fi.offsets, fi.levelCounts, startOffset, limit, fi.filePath)
-	fi.offsets = offsets
+	levelCounts, err := appendLineOffsetsWithLevels(fi.file, &fi.offsets, fi.levelCounts, startOffset, limit, fi.filePath)
 	fi.levelCounts = levelCounts
 
 	return err
@@ -421,8 +420,8 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 // appendLineOffsetsWithLevels scans r sequentially and appends the start offset
 // of every complete line it finds to offsets, while also counting log level
 // markers (ERROR, FATAL, PANIC, WARN) in the first levelScanWindow bytes of
-// each line. It returns the grown offsets slice and the updated levelCounts
-// slice. startOffset is the absolute file position r begins at (so the recorded
+// each line. offsets grows in place; the updated levelCounts slice is
+// returned. startOffset is the absolute file position r begins at (so the recorded
 // offsets are absolute) and limit is the file size the scan is bounded by.
 // levelCounts must already contain a zero entry at LineIndex 0 if starting
 // from an empty file, or the appropriate prefix if continuing from an existing
@@ -434,10 +433,10 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 // the function only counts bytes and hands out NO references into the bufio
 // internal buffer — and the deferred Put covers all return paths; the next Get
 // always Resets first.
-func appendLineOffsetsWithLevels(r io.Reader, offsets []int64, levelCounts []LevelCount, startOffset, limit int64, path string) ([]int64, []LevelCount, error) {
+func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts []LevelCount, startOffset, limit int64, path string) ([]LevelCount, error) {
 	reader, ok := indexReaderPool.Get().(*bufio.Reader)
 	if !ok {
-		return nil, nil, fmt.Errorf("pool returned unexpected type")
+		return nil, fmt.Errorf("pool returned unexpected type")
 	}
 	reader.Reset(r)
 	defer indexReaderPool.Put(reader)
@@ -465,7 +464,7 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets []int64, levelCounts []Lev
 			// Fragment ends with '\n': the line is complete.
 			currentOffset += consumed
 			if consumed > 0 {
-				offsets = append(offsets, currentOffset)
+				offsets.append(currentOffset)
 
 				// Check for level tokens in this line (first levelScanWindow bytes)
 				lineBytes := frag[:len(frag)-1] // exclude '\n'
@@ -480,7 +479,7 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets []int64, levelCounts []Lev
 					warns++
 				}
 
-				nextLevelCountIndex = int64(len(offsets) - 1) // line index just added
+				nextLevelCountIndex = int64(offsets.len() - 1) // line index just added
 				if nextLevelCountIndex%levelCountInterval == 0 {
 					levelCounts = append(levelCounts, LevelCount{
 						LineIndex: nextLevelCountIndex,
@@ -498,7 +497,7 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets []int64, levelCounts []Lev
 			// Trailing content without a final newline: recorded only while
 			// still inside the scan limit, matching the original semantics.
 			if consumed > 0 && currentOffset+consumed < limit {
-				offsets = append(offsets, currentOffset+consumed)
+				offsets.append(currentOffset + consumed)
 
 				// Check for level tokens in this partial line
 				lineBytes := frag
@@ -513,7 +512,7 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets []int64, levelCounts []Lev
 					warns++
 				}
 
-				nextLevelCountIndex = int64(len(offsets) - 1)
+				nextLevelCountIndex = int64(offsets.len() - 1)
 				if nextLevelCountIndex%levelCountInterval == 0 {
 					levelCounts = append(levelCounts, LevelCount{
 						LineIndex: nextLevelCountIndex,
@@ -523,9 +522,9 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets []int64, levelCounts []Lev
 				}
 			}
 
-			return offsets, levelCounts, nil
+			return levelCounts, nil
 		default:
-			return offsets, levelCounts, fmt.Errorf("failed to index %s: %w", path, rerr)
+			return levelCounts, fmt.Errorf("failed to index %s: %w", path, rerr)
 		}
 	}
 }
@@ -591,7 +590,7 @@ func (fi *FileIndexer) UpdateIndex() (int, error) {
 		// the reference rather than reslicing to [:0] also lets the old table be
 		// collected while the new one is built, instead of doubling index memory
 		// for the whole rebuild.
-		fi.offsets = nil
+		fi.offsets = offsetTable{}
 		fi.gen++
 		fi.rebuildPending = true
 		fi.mu.Unlock()
@@ -607,14 +606,14 @@ func (fi *FileIndexer) UpdateIndex() (int, error) {
 	// one poll interval of new data, not to the file size.
 	defer fi.mu.Unlock()
 
-	oldLineCount := max(len(fi.offsets)-1, 0)
+	oldLineCount := max(fi.offsets.len()-1, 0)
 
 	fi.fileSize = info.Size()
 	if err := fi.scanIndexUnlocked(fi.fileSize); err != nil {
 		return 0, err
 	}
 
-	return len(fi.offsets) - 1 - oldLineCount, nil
+	return fi.offsets.len() - 1 - oldLineCount, nil
 }
 
 // rebuildIndex re-indexes a rotated/truncated file of newSize bytes and installs
@@ -632,11 +631,11 @@ func (fi *FileIndexer) rebuildIndex(file *os.File, newSize int64) (int, error) {
 	// concurrently with the ReadAt-based readers with no lock held. The section
 	// also bounds the scan at newSize, so bytes appended mid-rebuild are left
 	// for the next (incremental) poll instead of racing this pass.
-	offsets := make([]int64, 0, estimateOffsetCap(newSize))
-	offsets = append(offsets, 0)
+	offsets := newOffsetTable(estimateOffsetCap(newSize))
+	offsets.append(0)
 	levelCounts := []LevelCount{{LineIndex: 0, Errors: 0, Warns: 0}}
 
-	offsets, levelCounts, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, 0, newSize), offsets, levelCounts, 0, newSize, fi.filePath)
+	levelCounts, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, 0, newSize), &offsets, levelCounts, 0, newSize, fi.filePath)
 	if err != nil {
 		// rebuildPending stays set: the table is empty and fileSize already
 		// matches the file, so only the flag can bring the next poll back here.
@@ -651,12 +650,13 @@ func (fi *FileIndexer) rebuildIndex(file *os.File, newSize int64) (int, error) {
 		return 0, os.ErrClosed
 	}
 
-	fi.offsets = slices.Clip(offsets)
+	offsets.clip()
+	fi.offsets = offsets
 	fi.levelCounts = levelCounts
 	fi.rebuildPending = false
 	fi.rebuilt = true
 
-	return len(fi.offsets) - 1, nil
+	return fi.offsets.len() - 1, nil
 }
 
 // TotalLines returns the number of lines currently indexed.
@@ -665,11 +665,11 @@ func (fi *FileIndexer) TotalLines() int64 {
 	fi.mu.RLock()
 	defer fi.mu.RUnlock()
 
-	if len(fi.offsets) == 0 {
+	if fi.offsets.len() == 0 {
 		return 0
 	}
 
-	return int64(len(fi.offsets) - 1)
+	return int64(fi.offsets.len() - 1)
 }
 
 // FileSize returns the current size of the indexed file in bytes.
@@ -759,12 +759,12 @@ func (fi *FileIndexer) readAtFull(buf []byte, offset int64) error {
 // materializing their copy. On error no buffer is returned — it has already
 // been released inside the core.
 func (fi *FileIndexer) readLineUnlocked(lineIndex int64) (line []byte, bufPtr *[]byte, err error) {
-	if lineIndex < 0 || lineIndex >= int64(len(fi.offsets)-1) {
+	if lineIndex < 0 || lineIndex >= int64(fi.offsets.len()-1) {
 		return nil, nil, fmt.Errorf("%w: %d", ErrLineOutOfRange, lineIndex)
 	}
 
-	startOffset := fi.offsets[lineIndex]
-	endOffset := fi.offsets[lineIndex+1]
+	startOffset := fi.offsets.get(int(lineIndex))
+	endOffset := fi.offsets.get(int(lineIndex) + 1)
 
 	length := endOffset - startOffset
 	if length < 0 {
@@ -856,7 +856,7 @@ func (fi *FileIndexer) GetLinesBytes(start, count int64) ([][]byte, error) {
 	fi.mu.RLock()
 	defer fi.mu.RUnlock()
 
-	total := int64(len(fi.offsets) - 1)
+	total := int64(fi.offsets.len() - 1)
 	if start < 0 || start >= total || count <= 0 {
 		return [][]byte{}, nil
 	}
@@ -866,10 +866,13 @@ func (fi *FileIndexer) GetLinesBytes(start, count int64) ([][]byte, error) {
 	result := make([][]byte, 0, end-start)
 
 	err := fi.eachReadSpan(start, end, func(i, j, spanStart int64, buf []byte) bool {
+		// Each offset is read once: a line's end is the next line's start.
+		next := fi.offsets.get(int(i))
 		for k := i; k < j; k++ {
-			lineStart := int(fi.offsets[k] - spanStart)
+			lineStart := int(next - spanStart)
+			next = fi.offsets.get(int(k) + 1)
 
-			lineEnd := int(fi.offsets[k+1] - spanStart)
+			lineEnd := int(next - spanStart)
 			if lineEnd > lineStart && buf[lineEnd-1] == '\n' {
 				lineEnd--
 			}
@@ -972,7 +975,7 @@ func (fi *FileIndexer) GetLines(start, count int64) ([]LineItem, error) {
 	fi.mu.RLock()
 	defer fi.mu.RUnlock()
 
-	total := int64(len(fi.offsets) - 1)
+	total := int64(fi.offsets.len() - 1)
 	if start < 0 || start >= total || count <= 0 {
 		return []LineItem{}, nil
 	}
@@ -982,10 +985,13 @@ func (fi *FileIndexer) GetLines(start, count int64) ([]LineItem, error) {
 	result := make([]LineItem, 0, end-start)
 
 	err := fi.eachReadSpan(start, end, func(i, j, spanStart int64, buf []byte) bool {
+		// Each offset is read once: a line's end is the next line's start.
+		next := fi.offsets.get(int(i))
 		for k := i; k < j; k++ {
-			lineStart := int(fi.offsets[k] - spanStart)
+			lineStart := int(next - spanStart)
+			next = fi.offsets.get(int(k) + 1)
 
-			lineEnd := int(fi.offsets[k+1] - spanStart)
+			lineEnd := int(next - spanStart)
 			if lineEnd > lineStart && buf[lineEnd-1] == '\n' {
 				lineEnd--
 			}
@@ -1052,7 +1058,7 @@ func (fi *FileIndexer) ScanLines(start, count int64, fn func(idx int64, line []b
 		return os.ErrClosed
 	}
 
-	total := int64(len(fi.offsets) - 1)
+	total := int64(fi.offsets.len() - 1)
 	gen := fi.gen
 	fi.mu.RUnlock()
 
@@ -1063,10 +1069,13 @@ func (fi *FileIndexer) ScanLines(start, count int64, fn func(idx int64, line []b
 	end := min(start+count, total)
 
 	spanFn := func(i, j, spanStart int64, buf []byte) bool {
+		// Each offset is read once: a line's end is the next line's start.
+		next := fi.offsets.get(int(i))
 		for k := i; k < j; k++ {
-			lineStart := int(fi.offsets[k] - spanStart)
+			lineStart := int(next - spanStart)
+			next = fi.offsets.get(int(k) + 1)
 
-			lineEnd := int(fi.offsets[k+1] - spanStart)
+			lineEnd := int(next - spanStart)
 			if lineEnd > lineStart && buf[lineEnd-1] == '\n' {
 				lineEnd--
 			}
@@ -1179,12 +1188,12 @@ func (fi *FileIndexer) eachReadSpan(start, end int64, fn func(i, j, spanStart in
 // line length, where a single-ReadAt-per-chunk design sized one buffer from the
 // whole chunk's byte span (196 MB for a 3000-line chunk of 64 KB lines).
 func (fi *FileIndexer) readSpanLocked(i, end int64, fn func(i, j, spanStart int64, buf []byte) bool) (next int64, stop bool, err error) {
-	offs := fi.offsets
-	spanStart := offs[i]
+	offs := &fi.offsets
+	spanStart := offs.get(int(i))
 	// Binary-search the first line whose END offset exceeds the byte budget:
 	// O(log n) keeps span construction free next to the actual read.
 	k := int64(sort.Search(int(end-i), func(k int) bool {
-		return offs[int(i)+k+1] > spanStart+maxScanReadSize
+		return offs.get(int(i)+k+1) > spanStart+maxScanReadSize
 	}))
 	if k == 0 {
 		k = 1 // lone oversized line
@@ -1192,7 +1201,7 @@ func (fi *FileIndexer) readSpanLocked(i, end int64, fn func(i, j, spanStart int6
 
 	j := min(i+k, end)
 
-	spanEnd := offs[j]
+	spanEnd := offs.get(int(j))
 
 	length := spanEnd - spanStart
 	if length < 0 {

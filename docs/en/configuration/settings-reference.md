@@ -42,15 +42,18 @@ Single-table reference of all settings with keys, types, defaults, and config fi
 | Recent List Size | `max_recent` | int | `50` | `10`–`500` | settings.json | v2.0 | No |
 | Search History Size | `max_history` | int | `50` | `10`–`200` | settings.json | v2.0 | No |
 | Confirm Close Remote | `confirm_close_remote_tab` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
+| **CLI** |
+| CLI Mouse | `cli_mouse` | bool | `true` | `true`, `false` | settings.json | Unreleased | No |
 | **Remote** |
 | Connection Timeout | `ssh_timeout` | int | `15` | `5`–`120` (sec) | settings.json | v2.0 | No |
 | Stall Timeout | `stall_timeout` | int | `30` | `10`–`300` (sec) | settings.json | v2.0 | No |
 | Auto-Accept Host Key | `auto_accept_host_key` | bool | `false` | `true`, `false` | settings.json | v2.0 | No |
+| Remember Passwords | `remember_passwords` | bool | `true` | `true`, `false` (deletes stored) | settings.json | Unreleased | No |
 | Failed Attempt Limit | `conn_max_attempts` | int | `3` | `1`–`10` | settings.json | v2.0 | No |
 | Attempt Window | `conn_window` | int | `10` | `1`–`60` (min) | settings.json | v2.0 | No |
 | Lockout Duration | `conn_lockout` | int | `15` | `1`–`120` (min) | settings.json | v2.0 | No |
 | **Internal** |
-| Secret Key | `secret_key` | string | generated | base64 32-byte | settings.json | v2.0 | N/A |
+| Master Key | — | 32 random bytes | generated | — | OS credential store, or `secret.key` | Unreleased | N/A |
 | Window Width | `window_width` | int | `1200` | — | settings.json | v2.0 | No |
 | Window Height | `window_height` | int | `800` | — | settings.json | v2.0 | No |
 | Window Maximized | `window_maximized` | bool | `true` | — | settings.json | v2.0 | No |

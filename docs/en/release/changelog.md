@@ -3,7 +3,7 @@
 > **Content type**: Release documentation — user-visible changes per version.
 > **Format**: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > **Versioning**: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-> **Verified**: 2026-10-29 — matches repository `CHANGELOG.md`
+> **Verified**: 2026-12-18 — matches repository `CHANGELOG.md`
 
 ## Purpose
 
@@ -15,11 +15,123 @@ Complete history of user-visible changes for each GoFLE release.
 
 ### Added
 
+- **Third-party license texts ship with GoFLE.** `third_party/licenses/` holds
+  the license of every Go module compiled in (collected by
+  `scripts/collect-licenses.sh`), Go's own license, the OFL texts of the bundled
+  fonts and the icon licenses. It is included in the CLI archives and released
+  as `gofle-third-party-licenses.zip` next to the GUI binaries;
+  `scripts/release.sh` stops when it is out of date.
+- **CLI companion (`gofle`).** A terminal companion that reuses the Go backend to
+  open a log — local, or over `ssh://` / `ftp://` — in an interactive Bubbletea
+  viewer. Commands: `gofle [target]`, `gofle version`, `gofle ssh [flags] <host>`,
+  `gofle ftp [flags] <host>`, and `gofle list` / `gofle list open <n>` /
+  `gofle list clear` (recent files shared with the GUI).
+- **FTP / FTPS transport.** Files can now be opened over `ftp://` as well as
+  `ssh://`. FTPS (explicit/implicit) pins the server certificate in the
+  `ftp_certs` trust store; an unknown certificate is confirmed before trust, and
+  a changed one is rejected as a possible MITM.
+- **Mouse in the terminal viewer.** The wheel scrolls the pane under the
+  pointer. Click a log row to focus it, drag to select lines, double-click to
+  select one line. Click a result to scroll the log to it; double-click also
+  moves focus to the log. Scrollbars accept clicks and drags. Tabs switch on
+  left click and close on middle click. In overlays (lists, forms) a click
+  picks an item and a double-click opens it. Key `M` turns mouse capture off
+  and on; the choice is saved as `cli_mouse` in `settings.json` (default on).
+  While capture is on, hold `Shift` to select text with the terminal.
+- **Terminal viewer layout.** A tab row (when two or more tabs are open), pane
+  headers, scrollbars for the log and results panes, and a status line that
+  shows only the hints that fit the terminal width.
+
 ### Changed
+
+- **Smaller line index.** Line offsets are stored in blocks of 64 lines with
+  2- or 4-byte deltas: about 2.2 bytes per line for typical logs instead of 8
+  (100M lines: ~220 MB instead of ~800 MB). Lines longer than ~1 KiB cost
+  about 4.2 bytes.
+- **Faster regex search.** Lines that cannot contain a literal required by the
+  pattern skip the regex engine; patterns that are plain literal alternations
+  skip it completely. Results are unchanged.
+- **Faster case-insensitive search.** ASCII and non-ASCII (for example
+  Cyrillic) queries find candidates with vectorized byte search instead of
+  decoding every character. Non-ASCII queries start from their rarest letter.
+- **Faster AND, exclude, level, time and Nearby filters.** Filters read runs
+  of neighbouring lines in one pass instead of one read per line. The Nearby
+  filter reads each group of overlapping windows once.
+- **Desktop log view.** Scrolling with the wheel and keys moves by real row
+  heights, so the step stays the same with word wrap and in very large files.
+  Only visible rows block a frame; rows outside the view load in the
+  background.
 
 ### Fixed
 
+- **SSH/FTP connection rate limiting bug.** The first failed connection attempt incorrectly triggered an immediate 5-minute lockout due to `lockedUntil` being set unconditionally in `recordConnFailure`. Now lockout only occurs after the configured number of failed attempts (default 20).
+- **Default rate limit values increased** to be less aggressive for normal use: max attempts 5→20, window 15→5 min, lockout 5→1 min.
+- **Jump to a selected search result with word wrap on.** In the terminal
+  viewer, navigating the results pane (arrows, Enter, next/previous) and the
+  goto-line prompt now position the log pane in visual rows: a match can no
+  longer land below the viewport when the lines above it soft-wrap, and a stale
+  wrapped-row offset no longer hides the first rows of the target line. In the
+  desktop/web UI, clicking a result, next/previous match, and go-to-line jump
+  through the wrap-safe content anchor, so the target row stays in place while
+  row heights are measured (previously the jump could stop well above the
+  target in unvisited regions of wrapped logs).
+- **Flicker when opening or scrolling large files (desktop/web).** The log view
+  keeps the current rows on screen until all rows of the new position are
+  loaded, so it no longer goes blank while data arrives.
+- **`Shift+F3` (desktop/web) went to the next match.** It now goes to the
+  previous match, as documented. The tooltips of the next and previous buttons
+  were swapped and are corrected.
+- **Result selection in the desktop/web results pane** scrolls the log to the
+  line without an extra backend call and pauses follow mode, so new lines do
+  not move the log away from the selected result.
+- **Word wrap in the terminal viewer** lost two characters at the end of each
+  wrapped row.
+
 ### Security
+
+- **Help window links open in the system browser.** Links on the Licenses page
+  had no handler, so a click could load a third-party page inside the app
+  window, next to the backend bindings. They now go to the system browser (web
+  mode: a new tab), and only `https://` links are followed.
+- **Terminal escape injection in the CLI viewer.** A log line, a remote file
+  name or a server error could carry OSC/DCS escape sequences to the terminal
+  (OSC 52 clipboard write, window title, OSC 8 links): the escape filter did not
+  recognize OSC and let a stray ESC through. Escape sequences are now removed,
+  any remaining ESC is dropped, and file names, listings and error text are
+  cleaned before display in the TUI and in `gofle` command output.
+- **Exports are created with mode 0600** (TUI `e` and desktop export), not
+  0644: they copy log content.
+- **Web mode requires an access token.** `-web` now prints a URL with a random
+  per-run token (or `GOFLE_WEB_TOKEN`); the browser trades it for an HttpOnly
+  `SameSite=Strict` cookie, scripts send `Authorization: Bearer <token>`. CORS
+  `*` is gone, cross-origin requests and WebSocket handshakes are refused, and
+  unknown `Host` names are rejected (DNS rebinding). Before this, any website
+  open in the same browser could read local files and the decrypted SSH/FTP
+  credentials through the API.
+- **Web mode listens on `127.0.0.1:8080` by default** (was all interfaces,
+  `:8080`). A non-loopback address prints a plain-HTTP warning.
+- **FTPS pin is checked on resumed TLS sessions.** The pin moved from
+  `VerifyPeerCertificate` (skipped on resumption) to `VerifyConnection`.
+- **Web uploads go to a private per-upload temp directory** instead of being
+  renamed into the shared temp dir, where they could overwrite a same-name file.
+- **Master key moved to the OS credential store.** The key that encrypts stored
+  SSH/FTP credentials is now kept in Secret Service/KWallet, macOS Keychain or
+  Windows Credential Manager when available; `secret.key` is replaced by a
+  `secret.keyring` marker. Without a store (or with `GOFLE_KEYRING=off`) the file
+  is used as before. If the marker exists but the store is unreachable (e.g. the
+  CLI over SSH), GoFLE runs without stored passwords instead of making a new key.
+- **Stored passwords no longer reach the UI.** Recent entries, the saved session
+  and tab info carry `has_password` instead of the password; the backend fills
+  it in on connect. This also covers the web API (`/api/recent`, `/api/session`).
+- **"Remember passwords" setting.** Turning it off stops storing passwords and
+  key passphrases and deletes the stored ones.
+- **New credential format `v2:`** (AES-256-GCM, HKDF key). The old Argon2id step
+  ran with an empty salt and added only startup cost. Old values are rewritten
+  on start; older GoFLE builds cannot read the new ones.
+- **Config permissions enforced.** The config directory is set to 0700 and its
+  files to 0600 on every start.
+- **Web uploads are deleted** when their tab closes, or on exit when tabs are not
+  saved.
 
 ---
 
@@ -49,7 +161,7 @@ Complete history of user-visible changes for each GoFLE release.
 | Version | Date | Key Changes |
 |---------|------|-------------|
 | 2.0.0 | 2026-10-04 | Initial Wails v2 release: GUI, indexer, search, SSH, encryption, session restore |
-| Unreleased | — | CLI companion (`gofle`), FTP/FTPS transport, advanced search filters, tab groups, presets, Top unique, web mode |
+| Unreleased | — | CLI companion (`gofle`) with mouse support, FTP/FTPS transport, advanced search filters, tab groups, presets, Top unique, web mode, smaller index and faster search |
 
 ---
 

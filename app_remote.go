@@ -63,6 +63,8 @@ func resolveFTPCertStore(cfg remote.Config) string {
 // streamed temp file, registers a tab, and on an unknown FTPS certificate stashes
 // the connection so AckFTPCert can persist the trust and the frontend can retry.
 func (a *App) OpenRemoteFile(cfg remote.Config) (*FileStatsResponse, error) {
+	a.fillRemoteConfigSecrets(&cfg)
+
 	connectTO, stallTO := a.remoteTimeouts()
 
 	proto := cfg.Protocol
@@ -245,7 +247,7 @@ func (a *App) openFTPStreamOnce(ftpCfg ftp.Config, displayPath string, summary *
 		MatchedLines: 0,
 		IsSSH:        true,
 		IsFTP:        true,
-		SSH:          summary,
+		SSH:          redactSummary(summary),
 	}, nil
 }
 
@@ -344,6 +346,8 @@ func (a *App) openFTPResources(
 //
 //nolint:nestif // cached-lister reuse with dial/drop/else branch is inherently nested
 func (a *App) ListRemoteFiles(cfg remote.Config, path string) ([]remote.DirEntry, error) {
+	a.fillRemoteConfigSecrets(&cfg)
+
 	connectTO, stallTO := a.remoteTimeouts()
 
 	proto := cfg.Protocol

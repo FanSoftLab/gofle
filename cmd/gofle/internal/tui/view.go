@@ -3,6 +3,7 @@ package tui
 import (
 	"GoFLE/cmd/gofle/internal/shared"
 	"GoFLE/pkg/config"
+	"GoFLE/pkg/indexer"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -48,6 +49,14 @@ type bodyKey struct {
 	// re-served the body rendered under the previous mode (T1).
 	wordWrap bool
 	hOffset  int
+	// The file and its generation (rotation keeps the line count): without
+	// them a session switch to a file with the same line count and position
+	// re-served the previous file's body.
+	idx *indexer.FileIndexer
+	gen uint64
+	// Highlight inputs (paintSearchTerms): a new query with the same match
+	// set changes the painted rows.
+	hl string
 }
 
 // viewBodyCache memoizes the expensive visible-body render (MED). It is a
@@ -58,7 +67,8 @@ type bodyKey struct {
 var (
 	viewBodyMu  sync.Mutex
 	viewBodyKey bodyKey
-	viewBody    string
+	viewBody    bodyFrame
+	viewBodySet bool
 )
 
 // bodyKey computes the memo key for the current viewer state.
@@ -77,6 +87,9 @@ func (m model) bodyKey() bodyKey {
 		matchCount:  len(m.matches),
 		wordWrap:    m.wordWrap,
 		hOffset:     m.hOffset,
+		idx:         m.idx,
+		gen:         m.idx.Generation(),
+		hl:          m.highlightKey(),
 	}
 	if m.selActive {
 		k.selActive = true
@@ -112,51 +125,63 @@ func spaces(n int) string {
 	return spaceCache[:n]
 }
 
-// View implements tea.Model: body + footer composed from a single layout plan
-// so status/hint never fight the body for rows on small terminals.
+// View implements tea.Model: tab bar, pane header, body and footer composed
+// from a single layout plan so nothing fights the body for rows. Zone
+// markers (zones.go) are removed here and their cells kept for the mouse.
 func (m model) View() string {
+	frame, rects := scanZones(m.frame())
+	setFrameZones(rects)
+
+	return frame
+}
+
+// frame renders the screen with zone markers still in place.
+func (m model) frame() string {
 	if overlay, ok := m.overlayView(); ok {
 		return overlay
 	}
 
 	l := m.buildLayout()
-	bodyStr := m.bodyView()
+	f := m.bodyView()
 
-	out := bodyStr
-	if out != "" {
-		out += "\n"
+	var b strings.Builder
+	if l.tabsRows > 0 {
+		b.WriteString(m.tabsRow(l.termW - 1))
+		b.WriteByte('\n')
 	}
+	if l.headerRows > 0 {
+		b.WriteString(m.headerRow(l, f))
+		b.WriteByte('\n')
+	}
+	b.WriteString(f.body)
+	b.WriteByte('\n')
 
 	if l.showPrompt {
 		if prompt := m.promptView(); prompt != "" {
-			out += prompt + "\n"
+			b.WriteString(prompt + "\n")
 		}
 	}
 
 	if l.showStatus {
-		out += m.renderStatus()
+		b.WriteString(clipToWidth(m.renderStatus(), l.termW-1))
 	}
 
 	// Optional message rows (same count as layout.msgRows).
 	if m.onlyMatches && len(m.matches) == 0 {
-		out += "\n" + infoStyle.Render(tr(m, "no_matches_hint"))
+		b.WriteString("\n" + infoStyle.Render(tr(m, "no_matches_hint")))
 	}
 	if m.err != nil {
-		out += "\n" + errorStyle.Render(tr(m, "error_prefix")+m.err.Error())
+		b.WriteString("\n" + errorStyle.Render(tr(m, "error_prefix")+safeText(m.err.Error())))
 	}
 	if m.status != "" {
-		out += "\n" + infoStyle.Render(m.status)
+		b.WriteString("\n" + infoStyle.Render(safeText(m.status)))
 	}
 
 	if l.showHint {
-		if m.searchMode || m.secondaryMode {
-			out += "\n" + hintStyle.Render(tr(m, "search_hint"))
-		} else {
-			out += "\n" + hintStyle.Render(m.navHint())
-		}
+		b.WriteString("\n" + m.hintLine(l.termW-1))
 	}
 
-	return out
+	return b.String()
 }
 
 // overlayView renders the modal overlay that currently owns the screen, if any.
@@ -192,12 +217,12 @@ func (m model) overlayView() (view string, ok bool) {
 // per process and View() is invoked single-threaded (UI goroutine / sequentially
 // in tests), so a single global entry is correct and avoids relying on model-field
 // persistence that a value-receiver View() cannot provide.
-func (m model) bodyView() string {
+func (m model) bodyView() bodyFrame {
 	k := m.bodyKey()
 
 	viewBodyMu.Lock()
 
-	if viewBody != "" && viewBodyKey == k {
+	if viewBodySet && viewBodyKey == k {
 		cached := viewBody
 
 		viewBodyMu.Unlock()
@@ -207,25 +232,17 @@ func (m model) bodyView() string {
 
 	viewBodyMu.Unlock()
 
-	body := &strings.Builder{}
-	// Split only when the right pane has matches; otherwise a lone divider
-	// over an empty half-screen looks broken (see empty-results screenshot).
-	if m.effectiveSplit() {
-		body.WriteString(m.renderSplitBody())
-	} else {
-		body.WriteString(m.renderLogLines(m.width))
-	}
-
-	bodyStr := body.String()
+	f := m.renderBody()
 
 	viewBodyMu.Lock()
 
-	viewBody = bodyStr
+	viewBody = f
 	viewBodyKey = k
+	viewBodySet = true
 
 	viewBodyMu.Unlock()
 
-	return bodyStr
+	return f
 }
 
 // promptView renders the prompt line (search / AND filter / goto / export /
@@ -247,80 +264,70 @@ func (m model) promptView() string {
 	return ""
 }
 
-// renderStatus builds the status line from localized labels. On compact
-// terminals only the essentials are shown so the bar stays on one row.
+// renderStatus builds the status line. It lists only what is switched on
+// (follow, wrap, search, selection, filters), so an idle viewer shows just
+// the file path. Position lives in the pane headers; on compact terminals,
+// which have no headers, the status line carries the file name and match
+// position instead, plus the tabs when there are several.
 func (m model) renderStatus() string {
 	val := func(s string) string { return statusValueStyle.Render(s) }
-	onOff := func(b bool) string {
-		if b {
-			return statusOnStyle.Render(tr(m, "status_tail_on"))
-		}
-		return statusOffStyle.Render(tr(m, "status_tail_off"))
-	}
-	sep := statusSepStyle.Render(" · ")
-
-	matchIdx := "—"
-	if len(m.matches) > 0 {
-		matchIdx = fmt.Sprintf("%d/%d", m.matchCursor+1, len(m.matches))
-	}
-
-	file := statusFileStyle.Render(filepath.Base(m.idx.FilePath()))
+	sep := statusSepStyle.Render("  ")
 	l := m.buildLayout()
 
 	var parts []string
-	if bar := m.tabsBar(); bar != "" {
-		parts = append(parts, bar)
-	}
-	parts = append(parts, file)
 	if l.compact {
-		// Minimal bar: file · matches · mode
-		parts = append(parts, tr(m, "status_matches")+" "+val(matchIdx))
-		if m.effectiveSplit() {
-			parts = append(parts, tr(m, "status_split"))
-		} else if m.onlyMatches {
-			parts = append(parts, tr(m, "status_results"))
+		if bar := m.tabsBar(); bar != "" {
+			parts = append(parts, bar)
 		}
-		return statusStyle.Render(strings.Join(parts, sep))
+		parts = append(parts, statusFileStyle.Render(filepath.Base(m.idx.FilePath())))
 	}
 
-	parts = append(parts, tr(m, "status_lines")+" "+val(strconv.FormatInt(m.idx.TotalLines(), 10)))
-	parts = append(parts, tr(m, "status_top")+" "+val(strconv.FormatInt(m.top+1, 10)))
-	parts = append(parts, "tail "+onOff(m.tailOn))
-	// "search" = query / AND / advanced filters active (not results-only view).
-	searchOn := m.query != "" || m.secondaryQuery != "" || m.hasAdvancedFilters() || len(m.matches) > 0
-	parts = append(parts, "search "+onOff(searchOn))
-	parts = append(parts, "results "+onOff(m.onlyMatches))
+	if m.tailOn {
+		parts = append(parts, statusOnStyle.Render("follow"))
+	}
+	if m.searching {
+		parts = append(parts, infoStyle.Render("searching…"))
+	}
+	if m.query != "" || m.secondaryQuery != "" || len(m.matches) > 0 {
+		q := m.query
+		if m.secondaryQuery != "" {
+			q += " & " + m.secondaryQuery
+		}
+		s := ""
+		if q != "" {
+			s = statusStyle.Render(truncate(q, 32)) + " "
+		}
+		if len(m.matches) > 0 {
+			s += val(fmt.Sprintf("%d/%d", m.matchCursor+1, len(m.matches)))
+		} else if !m.searching {
+			s += dimStyle.Render("no matches")
+		}
+		parts = append(parts, s)
+	}
+	if m.onlyMatches && !m.effectiveSplit() && len(m.matches) > 0 {
+		parts = append(parts, statusStyle.Render(tr(m, "status_results")))
+	}
 	if m.wordWrap {
-		parts = append(parts, "wrap "+statusOnStyle.Render("ON"))
+		parts = append(parts, statusStyle.Render("wrap"))
 	} else if m.hOffset > 0 {
-		parts = append(parts, fmt.Sprintf("col %d", m.hOffset+1))
+		parts = append(parts, statusStyle.Render("col ")+val(strconv.Itoa(m.hOffset+1)))
 	}
-	parts = append(parts, tr(m, "status_matches")+" "+val(matchIdx))
-
 	if m.selActive {
 		lo, hi, _ := m.selectionBounds()
 		parts = append(parts, "sel "+val(fmt.Sprintf("%d–%d (%d)", lo+1, hi+1, hi-lo+1)))
 	}
-
 	if sum := m.advancedSummary(); sum != "" {
 		parts = append(parts, infoStyle.Render(sum))
 	}
-
-	if m.effectiveSplit() {
-		// High-contrast focus label so the active pane is unmistakable.
-		if m.splitFocus == 1 {
-			parts = append(parts, tr(m, "status_split")+" "+
-				matchCursorStyle.Render(" RESULTS "))
-		} else {
-			parts = append(parts, tr(m, "status_split")+" "+
-				lipgloss.NewStyle().
-					Foreground(lipgloss.Color("#1e1e2e")).
-					Background(lipgloss.Color("#89b4fa")).
-					Render("   LOG   "))
-		}
+	if !m.mouseOn {
+		parts = append(parts, dimStyle.Render("mouse off"))
 	}
 
-	return statusStyle.Render(strings.Join(parts, sep))
+	if len(parts) == 0 {
+		return dimStyle.Render(m.idx.FilePath())
+	}
+
+	return strings.Join(parts, sep)
 }
 
 // recentView renders the recent-files picker overlay.
@@ -357,6 +364,7 @@ func renderRecentList(items []config.RecentFileItem, cursor, top, maxItems int) 
 			// in the encrypted summary and are resolved at open time.
 			label = fmt.Sprintf("%s:%d%s", it.SSH.Host, it.SSH.Port, it.SSH.RemoteFilePath)
 		}
+		label = safeText(label)
 
 		kind := "local"
 		if it.IsSSH {
@@ -373,10 +381,11 @@ func renderRecentList(items []config.RecentFileItem, cursor, top, maxItems int) 
 			line = "  " + fmt.Sprintf("%d. %s", i+1, label)
 		}
 
-		b.WriteString(line + "\n")
+		zone := "rc:" + strconv.Itoa(i)
+		b.WriteString(zoneMark(zone, line) + "\n")
 		// Metadata stays muted so the path remains the primary visual focus.
-		b.WriteString(dimStyle.Render(fmt.Sprintf("      [%s]  last: %s  ·  size: %s",
-			kind, it.LastOpened, shared.HumanSize(it.FileSize))) + "\n")
+		b.WriteString(zoneMark(zone, dimStyle.Render(fmt.Sprintf("      [%s]  last: %s  ·  size: %s",
+			kind, it.LastOpened, shared.HumanSize(it.FileSize)))) + "\n")
 	}
 
 	if end < len(items) {
@@ -422,13 +431,13 @@ func (m model) remoteFormView() string {
 			label = matchStyle.Render(label)
 		}
 
-		b.WriteString(cursor + label + "\n")
+		b.WriteString(zoneMark("rf:"+strconv.Itoa(i), cursor+label) + "\n")
 	}
 
 	b.WriteString("\n" + hintStyle.Render("Tab next field  ·  Enter on last field opens file  ·  empty path → browse  ·  Esc cancel"))
 
 	if m.remoteBrowseErr != "" {
-		b.WriteString("\n" + errorStyle.Render(m.remoteBrowseErr))
+		b.WriteString("\n" + errorStyle.Render(safeText(m.remoteBrowseErr)))
 	}
 
 	if m.remoteHostPrompt != nil {
@@ -474,12 +483,14 @@ func (m model) remoteBrowseView() string {
 				icon = "→"
 			}
 
-			line := fmt.Sprintf("%s %s%s", icon, e.Name, suffix)
+			// Names come from the remote server: never trust them with the terminal.
+			line := fmt.Sprintf("%s %s%s", icon, safeText(e.Name), suffix)
 			if i == m.remoteCursor {
-				b.WriteString("> " + matchStyle.Render(line) + "\n")
+				line = "> " + matchStyle.Render(line)
 			} else {
-				b.WriteString("  " + line + "\n")
+				line = "  " + line
 			}
+			b.WriteString(zoneMark("rb:"+strconv.Itoa(i), line) + "\n")
 		}
 		if end < len(m.remoteEntries) {
 			b.WriteString(dimStyle.Render(fmt.Sprintf("  … %d more below", len(m.remoteEntries)-end)) + "\n")
@@ -487,7 +498,7 @@ func (m model) remoteBrowseView() string {
 	}
 
 	if m.remoteBrowseErr != "" {
-		b.WriteString("\n" + errorStyle.Render(m.remoteBrowseErr))
+		b.WriteString("\n" + errorStyle.Render(safeText(m.remoteBrowseErr)))
 	}
 
 	b.WriteString("\n" + hintStyle.Render("↑↓/jk move  ·  Enter open / enter dir  ·  Backspace/u parent (above home OK)  ·  Esc form"))
@@ -504,19 +515,6 @@ func (m model) remoteBrowseView() string {
 // (visible as a jagged "|" gutter strip).
 func (m model) renderLogLines(width int) string {
 	rows := m.logRows(width)
-	// Clip to width-2: writing into the last columns makes many terminals
-	// soft-wrap (spurious blank line after every row).
-	clipW := width
-	if clipW > 2 {
-		clipW -= 2
-	}
-	for i, r := range rows {
-		if j := strings.IndexByte(r, '\n'); j >= 0 {
-			r = r[:j]
-		}
-		// Truncate only — do NOT pad to full width (padding to termW causes wrap).
-		rows[i] = clipToWidth(r, clipW)
-	}
 	for len(rows) < m.height {
 		rows = append(rows, "")
 	}
@@ -570,17 +568,15 @@ func (m model) logRows(width int) []string {
 		rows = m.fullLogRows(layout)
 	}
 
-	// Clip to width-2 (same as renderLogLines) so terminals don't soft-wrap,
-	// then pad/truncate to m.height.
-	clipW := width
-	if clipW > 2 {
-		clipW -= 2
-	}
+	// Clip to the pane width, then pad/truncate to m.height. The caller
+	// passes the pane content width from buildLayout, which already keeps
+	// the last terminal column free, so the wrap budget (width-gutter-3)
+	// fits exactly and no wrapped character is cut off.
 	for i, r := range rows {
 		if j := strings.IndexByte(r, '\n'); j >= 0 {
 			r = r[:j]
 		}
-		rows[i] = clipToWidth(r, clipW)
+		rows[i] = clipToWidth(r, width)
 	}
 	for len(rows) < m.height {
 		rows = append(rows, "")
@@ -727,27 +723,27 @@ func (m model) wrapLineMatch(gutterW int, ln int64, seg string, first bool) stri
 // rule (U+2502 │) + content. The box-drawing glyph joins row-to-row into a
 // solid column; plain ASCII "|" leaves visible gaps between cells.
 //
-// Gutter (number + rule) is rendered in gutterStyle so it stays secondary to
-// log text and search highlights. Width is still gutterW+3 cells.
+// The number (gutterStyle) and the rule (gutterRule) stay secondary to log
+// text and search highlights. Width is gutterW+3 cells.
 func (m model) wrapLine(gutterW int, ln int64, seg string, first bool) string {
-	var gutter string
 	if first {
 		num := strconv.FormatInt(ln+1, 10)
 		if len(num) > gutterW {
 			num = num[len(num)-gutterW:]
 		}
-		// " N│ " — spaces around continuous rule (3 cells, same budget as before).
-		gutter = spaces(gutterW-len(num)) + num + " │ "
-	} else {
-		gutter = spaces(gutterW) + " │ "
+		// " N │ ": number, then the continuous rule (3 cells after the number).
+		return gutterStyle.Render(spaces(gutterW-len(num))+num) + gutterRule + seg
 	}
-	return gutterStyle.Render(gutter) + seg
+	return spaces(gutterW) + gutterRule + seg
 }
 
 // sanitizeLogDisplay removes characters that do not belong in a log viewport:
-// C0 controls, DEL, C1 controls, bidi/zero-width format chars,
-// and invalid UTF-8 bytes. ESC is kept so intentional ANSI in the file still
-// parses. Tabs are explicitly expanded to spaces to prevent terminal cell math bugs.
+// C0 controls (ESC included), DEL, C1 controls, bidi/zero-width format chars,
+// and invalid UTF-8 bytes. Callers strip the escape sequences they recognize
+// first (stripStringSeqs, stripANSI); an ESC still present starts one they
+// did not recognize, and passing it on would let a log line drive the
+// terminal (OSC 52 clipboard write, window title, OSC 8 links). Tabs are
+// expanded to spaces to prevent terminal cell math bugs.
 func sanitizeLogDisplay(s string) string {
 	if s == "" {
 		return s
@@ -774,11 +770,6 @@ func sanitizeLogDisplay(s string) string {
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
 		c := s[i]
-		if c == 0x1b {
-			b.WriteByte(c)
-			i++
-			continue
-		}
 		if c < 0x20 || c == 0x7f {
 			i++
 			continue
@@ -923,56 +914,10 @@ func (m model) resultRows(width int) []string {
 	return rows
 }
 
-// renderSplitBody renders the 50/50 vertical split using widths from buildLayout.
-// Pane cells are clipped independently (gutter-safe) so truncate never eats the
-// start of a log line, and RTL is isolated so it cannot cross the divider.
+// renderSplitBody renders the split body (both panes and their scrollbars)
+// using widths from buildLayout. The log scrollbar column is the divider.
 func (m model) renderSplitBody() string {
-	l := m.buildLayout()
-	leftW, rightW := l.leftW, l.rightW
-	if leftW < 1 {
-		leftW = 1
-	}
-	if rightW < 1 {
-		rightW = 1
-	}
-
-	left := m.logRows(leftW)
-	right := m.resultRows(rightW)
-
-	// Divider color shows focus: blue = LOG active, yellow = RESULTS active.
-	// No triangles (user request) — color + status bar is enough.
-	var div string
-	if m.splitFocus == 1 {
-		div = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#f9e2af")).
-			Render("│")
-	} else {
-		div = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#89b4fa")).
-			Render("│")
-	}
-
-	var b strings.Builder
-	for i := range m.height {
-		ls, rs := "", ""
-		if i < len(left) {
-			ls = left[i]
-		}
-		if i < len(right) {
-			rs = right[i]
-		}
-		lp := clipPaneCell(ls, leftW)
-		rp := clipPaneCell(rs, rightW)
-		b.WriteString(lp)
-		b.WriteByte(' ')
-		b.WriteString(div)
-		b.WriteByte(' ')
-		b.WriteString(rp)
-		if i < m.height-1 {
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
+	return m.renderBody().body
 }
 
 // clipPaneCell truncates s to at most `width` cells and pads with spaces so the
@@ -1108,13 +1053,28 @@ func displayWidthNoANSI(s string) int {
 }
 
 // ansiRe matches ANSI escape sequences (CSI/OSC): ESC [ … [@-~] or ESC ] … .
-// It is compiled ONCE at package init, not per call: stripANSI runs at least
+// The final-byte class includes 'z' so zone markers (zones.go) are zero
+// width everywhere. It is compiled ONCE at package init, not per call: stripANSI runs at least
 // once per rendered row (displayWidthNoANSI → padRuneDisplay/truncateToWidth),
 // and the former per-call regexp.MustCompile dominated rendering — 63% of all
 // allocations in a split-view render (1.9 GB over a BenchmarkViewSplit run).
-var ansiRe = regexp.MustCompile(`[\x1b\x9b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]`)
+var ansiRe = regexp.MustCompile(`[\x1b\x9b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqryz=><~]`)
 
-// stripANSI removes ANSI escape sequences (CSI, OSC, etc.) from s.
+// stringSeqRe matches ANSI "string" sequences that ansiRe does not: OSC
+// (ESC ]), DCS (ESC P), SOS (ESC X), PM (ESC ^) and APC (ESC _), each up to its
+// BEL or ST (ESC \) terminator, or to the end of the line when unterminated.
+var stringSeqRe = regexp.MustCompile(`\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\|$)`)
+
+// stripStringSeqs removes OSC/DCS/SOS/PM/APC sequences from s.
+func stripStringSeqs(s string) string {
+	if !strings.Contains(s, "\x1b") {
+		return s
+	}
+
+	return stringSeqRe.ReplaceAllString(s, "")
+}
+
+// stripANSI removes ANSI CSI-style escape sequences from s.
 func stripANSI(s string) string {
 	if !hasANSIIntroducer(s) {
 		// Nothing can match, so skip the regexp entirely and return s as-is:
@@ -1159,8 +1119,9 @@ func runeWidth(r rune) int {
 // When doWrap is true the line is hard-wrapped to width cells; otherwise a
 // single segment is returned, optionally starting at hOffset (horizontal scroll).
 func wrapSegmentsOpts(content string, width int, segs []string, doWrap bool, hOffset int) []string {
-	// Drop file-embedded ANSI first — our own styles are applied later.
-	content = sanitizeLogDisplay(stripANSI(content))
+	// Drop file-embedded escape sequences first — our own styles are applied
+	// later. sanitizeLogDisplay then drops any ESC that is left.
+	content = sanitizeLogDisplay(stripANSI(stripStringSeqs(content)))
 	// Neutralize RTL / complex scripts so bidi cannot disturb layout.
 	content = isolateLTR(content)
 	if width <= 0 {
@@ -1401,19 +1362,6 @@ func (m model) searchFlagString() string {
 	return b.String()
 }
 
-// navHint returns the navigation footer line for the current width + language.
-func (m model) navHint() string {
-	w := m.width
-	switch {
-	case w > 0 && w < 70:
-		return tr(m, "hint_mini")
-	case w > 0 && w < 110:
-		return tr(m, "hint_short")
-	default:
-		return tr(m, "hint_full")
-	}
-}
-
 // helpKey formats one help row: colored key column + muted description.
 func helpKey(keys, desc string) string {
 	return "  " + helpKeyStyle.Render(fmt.Sprintf("%-18s", keys)) + " " + helpDescStyle.Render(desc)
@@ -1486,6 +1434,14 @@ func (m model) helpView() string {
 		helpKey("?  F1", "this help"),
 		helpKey("q  Ctrl+C", "quit"),
 	)
+	mouse := helpSection("Mouse",
+		helpKey("wheel", "scroll pane under pointer"),
+		helpKey("click / drag", "focus · select lines"),
+		helpKey("double-click", "select line · open result"),
+		helpKey("scrollbar", "click or drag to jump"),
+		helpKey("tab click", "switch · middle closes"),
+		helpKey("M", "mouse on/off (Shift+drag copies)"),
+	)
 
 	footer := []string{
 		helpSectionStyle.Render("▸ Examples & notes"),
@@ -1506,7 +1462,7 @@ func (m model) helpView() string {
 	if w >= 100 {
 		// Two-column layout: left = nav+search+view, right = select+tabs+other
 		left := append(append(nav, search...), view...)
-		right := append(append(select_, tabs...), other...)
+		right := append(append(append(select_, tabs...), other...), mouse...)
 		// Pad shorter side
 		for len(left) < len(right) {
 			left = append(left, "")
@@ -1527,6 +1483,7 @@ func (m model) helpView() string {
 		body = append(body, select_...)
 		body = append(body, tabs...)
 		body = append(body, other...)
+		body = append(body, mouse...)
 	}
 
 	title := helpTitleStyle.Render("  GoFLE  ·  keyboard reference")
@@ -1536,7 +1493,7 @@ func (m model) helpView() string {
 	out = append(out, footer...)
 
 	// Clip to terminal height so the footer stays visible.
-	maxLines := m.height
+	maxLines := m.fullHeight
 	if maxLines <= 0 {
 		maxLines = 40
 	}
@@ -1600,8 +1557,7 @@ var (
 			Foreground(lipgloss.Color("#1e1e2e")).
 			Background(lipgloss.Color("#89dceb"))
 
-	statusOnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#a6e3a1")).Bold(true)
-	statusOffStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#f38ba8")).Bold(true)
+	statusOnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#a6e3a1")).Bold(true)
 
 	errorStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#f38ba8")).Bold(true)
 	infoStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#a6e3a1"))
@@ -1611,14 +1567,14 @@ var (
 	confirmStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#fab387")).Bold(true)
 
 	// hintStyle: secondary navigation help — muted but still legible.
-	hintStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#6c7086"))
+	hintStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9399b2"))
 
 	// headerStyle / keyStyle: strong hierarchy for help and forms.
 	headerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#cba6f7")).Bold(true)
 	keyStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#89b4fa")).Bold(true)
 
 	// dimStyle: inactive / secondary text (empty states, examples).
-	dimStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#7f849c"))
+	dimStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9399b2"))
 
 	// Help overlay palette — distinct roles so the page is easy to scan.
 	helpTitleStyle = lipgloss.NewStyle().
@@ -1643,7 +1599,17 @@ var (
 			Foreground(lipgloss.Color("#fab387")).
 			Bold(true)
 
-	// gutterStyle: line numbers + vertical rule — low contrast so they never
-	// compete with log text or match highlights.
-	gutterStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#585b70"))
+	// gutterStyle: line numbers. #9399b2 keeps them readable (5.8:1, WCAG AA)
+	// and still well below log text, so they never compete with it.
+	gutterStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9399b2"))
+
+	// gutterRule: the rule between numbers and text (decoration, dim).
+	gutterRule = lipgloss.NewStyle().Foreground(lipgloss.Color("#45475a")).Render(" │ ")
 )
+
+// safeText cleans untrusted text (file names, remote listings, server and OS
+// error messages) before it is rendered, so it cannot carry terminal escape
+// sequences into the frame.
+func safeText(s string) string {
+	return shared.TerminalSafe(s)
+}

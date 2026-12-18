@@ -38,6 +38,7 @@ export type AppPrefs = {
     sshConnectTimeoutSec: number;
     remoteStallTimeoutSec: number;
     autoAcceptHostKey: boolean;
+    rememberPasswords: boolean;
     connMaxAttempts: number;
     connAttemptWindowMin: number;
     connLockoutMin: number;
@@ -55,7 +56,7 @@ const defaultPrefs: AppPrefs = {
     hlPrimary: true, hlSecondary: true, hlNearby: true, hlExclude: false,
     maxRecentFiles: 20, maxHistorySize: 100, confirmCloseTab: true,
     startupBehavior: 'session', searchOrientation: 'horizontal', searchSide: 'bottom',
-    sshConnectTimeoutSec: 10, remoteStallTimeoutSec: 60, autoAcceptHostKey: false,
+    sshConnectTimeoutSec: 10, remoteStallTimeoutSec: 60, autoAcceptHostKey: false, rememberPasswords: true,
     connMaxAttempts: 20, connAttemptWindowMin: 5, connLockoutMin: 1,
     defaultSshPort: 22, defaultFtpPort: 21,
 };
@@ -157,6 +158,7 @@ export class SettingsManager {
             sshConnectTimeoutSec: cfg.ssh_connect_timeout_sec || 10,
             remoteStallTimeoutSec: cfg.remote_stall_timeout_sec || 60,
             autoAcceptHostKey: !!cfg.auto_accept_host_key,
+            rememberPasswords: cfg.remember_passwords !== false,
             connMaxAttempts: cfg.conn_max_attempts || 20,
             connAttemptWindowMin: cfg.conn_attempt_window_min || 5,
             connLockoutMin: cfg.conn_lockout_min || 1,
@@ -213,7 +215,7 @@ export class SettingsManager {
             searchOrientation: sel('settings-search-orientation') || 'horizontal',
             searchSide: sel('settings-search-side') || 'bottom',
             sshConnectTimeoutSec: num('settings-ssh-timeout', 10), remoteStallTimeoutSec: num('settings-stall-timeout', 60),
-            autoAcceptHostKey: chk('settings-auto-accept-host-key'), connMaxAttempts: num('settings-conn-max-attempts', 20),
+            autoAcceptHostKey: chk('settings-auto-accept-host-key'), rememberPasswords: chk('settings-remember-passwords'), connMaxAttempts: num('settings-conn-max-attempts', 20),
             connAttemptWindowMin: num('settings-conn-window', 5), connLockoutMin: num('settings-conn-lockout', 1),
             defaultSshPort: 22, defaultFtpPort: 21,
         };
@@ -247,6 +249,7 @@ export class SettingsManager {
         setSel('settings-startup-behavior', p.startupBehavior); setSel('settings-search-orientation', p.searchOrientation);
         setSel('settings-search-side', p.searchSide); setNum('settings-ssh-timeout', p.sshConnectTimeoutSec);
         setNum('settings-stall-timeout', p.remoteStallTimeoutSec); setChk('settings-auto-accept-host-key', p.autoAcceptHostKey);
+        setChk('settings-remember-passwords', p.rememberPasswords);
         setNum('settings-conn-max-attempts', p.connMaxAttempts); setNum('settings-conn-window', p.connAttemptWindowMin);
         setNum('settings-conn-lockout', p.connLockoutMin);
     }
@@ -268,7 +271,7 @@ export class SettingsManager {
             max_history_size: p.maxHistorySize, confirm_close_tab: p.confirmCloseTab,
             startup_behavior: p.startupBehavior, search_orientation: p.searchOrientation, search_side: p.searchSide,
             ssh_connect_timeout_sec: p.sshConnectTimeoutSec, remote_stall_timeout_sec: p.remoteStallTimeoutSec,
-            auto_accept_host_key: p.autoAcceptHostKey, conn_max_attempts: p.connMaxAttempts,
+            auto_accept_host_key: p.autoAcceptHostKey, remember_passwords: p.rememberPasswords, conn_max_attempts: p.connMaxAttempts,
             conn_attempt_window_min: p.connAttemptWindowMin, conn_lockout_min: p.connLockoutMin,
             default_ssh_port: p.defaultSshPort, default_ftp_port: p.defaultFtpPort,
         };
@@ -359,7 +362,7 @@ export class SettingsManager {
             'settings-default-follow', 'settings-default-search-case', 'settings-default-search-regex',
             'settings-default-search-invert', 'settings-default-search-combine', 'settings-max-recent', 'settings-confirm-close-tab',
             'settings-startup-behavior', 'settings-search-orientation', 'settings-search-side',
-            'settings-ssh-timeout', 'settings-stall-timeout', 'settings-auto-accept-host-key',
+            'settings-ssh-timeout', 'settings-stall-timeout', 'settings-auto-accept-host-key', 'settings-remember-passwords',
             'settings-conn-max-attempts', 'settings-conn-window', 'settings-conn-lockout',
             
         ];

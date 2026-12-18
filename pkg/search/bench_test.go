@@ -384,3 +384,29 @@ func BenchmarkFilterLinesLegacy(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkAdvancedFiltersNearby exercises the Nearby filter: ~4000 primary
+// hits, each checked against a ±10-line window for a rare pattern, so almost
+// every window is read in full.
+func BenchmarkAdvancedFiltersNearby(b *testing.B) {
+	const nLines = 200_000
+
+	idx := benchFile(b, nLines, 50)
+	se := NewSearchEngine(idx)
+
+	primary, err := se.SearchWithContext(b.Context(), SearchOptions{Query: "exception", CaseSensitive: false})
+	if err != nil {
+		b.Fatalf("primary search: %v", err)
+	}
+
+	opts := SearchOptions{NearbyQuery: "user=0001234", NearbyWindow: 10, NearbyMode: "either"}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for b.Loop() {
+		if _, err := se.ApplyAdvancedFilters(b.Context(), opts, primary); err != nil {
+			b.Fatalf("advanced filters: %v", err)
+		}
+	}
+}

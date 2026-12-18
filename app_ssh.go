@@ -54,6 +54,8 @@ func newSSHSummary(cfg SSHConfig) *config.SSHConfigSummary {
 // connection so AcceptSSHHost can complete it after the user trusts the host.
 // The recent entry is only recorded after a successful open.
 func (a *App) OpenSSHFile(sshCfg SSHConfig) (*FileStatsResponse, error) {
+	a.fillSSHConfigSecrets(&sshCfg)
+
 	// Rate limiting check
 	if err := a.checkConnRateLimit(sshCfg.Host, sshCfg.Port); err != nil {
 		return nil, fmt.Errorf("ssh connection rate limited: %w", err)
@@ -170,6 +172,8 @@ func (a *App) AcceptSSHHost(host string) (*FileStatsResponse, error) {
 // pendingSSH* maps OpenSSHFile uses, so AckSSHHost can persist the key and the
 // frontend can re-list afterwards.
 func (a *App) ListSSHFiles(sshCfg SSHConfig, path string) ([]ssh.DirEntry, error) {
+	a.fillSSHConfigSecrets(&sshCfg)
+
 	connectTO, stallTO := a.remoteTimeouts()
 
 	// Rate limiting check
@@ -390,7 +394,7 @@ func (a *App) openSSHStreamOnce(sshCfg SSHConfig, sshPathDisplay string, sshSumm
 		TotalLines:   idx.TotalLines(),
 		MatchedLines: 0,
 		IsSSH:        true,
-		SSH:          sshSummary,
+		SSH:          redactSummary(sshSummary),
 	}, nil
 }
 

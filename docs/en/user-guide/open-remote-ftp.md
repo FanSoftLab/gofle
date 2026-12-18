@@ -119,7 +119,7 @@ Click **Connect**.
 
 ## Security Notes
 
-- Passwords encrypted at rest with AES-GCM in `recent.json`
+- Passwords encrypted at rest with AES-256-GCM in `recent.json`; the key is in the OS credential store when available
 - FTPS encrypts control channel; data channel encrypted after `AUTH TLS` (Explicit) or from start (Implicit)
 - Plain FTP sends credentials in cleartext — avoid on untrusted networks
 - Temp file: `os.CreateTemp("", "GoFLE-ftp-*.log")` — auto-deleted on tab close

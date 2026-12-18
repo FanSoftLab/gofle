@@ -329,15 +329,16 @@ func (se *SearchEngine) matchRangeWithLevels(ctx context.Context, opts SearchOpt
 		return []int64{}, 0, 0, nil
 	}
 
-	var re *regexp.Regexp
+	var reMatch func([]byte) bool
 
 	if opts.IsRegex {
-		compiled, err := se.compileCached(regexPattern(opts.Query, opts.CaseSensitive))
+		pattern := regexPattern(opts.Query, opts.CaseSensitive)
+		compiled, err := se.compileCached(pattern)
 		if err != nil {
 			return nil, 0, 0, fmt.Errorf("invalid regular expression: %w", err)
 		}
 
-		re = compiled
+		reMatch = regexMatcher(compiled, pattern)
 	}
 
 	queryLower := strings.ToLower(opts.Query)
@@ -345,7 +346,7 @@ func (se *SearchEngine) matchRangeWithLevels(ctx context.Context, opts SearchOpt
 
 	queryBytes := []byte(opts.Query)
 	queryLowerBytes := []byte(queryLower)
-	var queryLowerRunes []rune
+	var queryFold *foldRuneMatcher
 
 	secMatch, err := se.buildSecondaryMatcher(opts)
 	if err != nil {
@@ -353,7 +354,7 @@ func (se *SearchEngine) matchRangeWithLevels(ctx context.Context, opts SearchOpt
 	}
 
 	if !opts.IsRegex && !opts.CaseSensitive && !queryIsASCII {
-		queryLowerRunes = []rune(queryLower)
+		queryFold = newFoldRuneMatcher([]rune(queryLower))
 	}
 
 	chunkSize := int64(3000)
@@ -409,13 +410,13 @@ func (se *SearchEngine) matchRangeWithLevels(ctx context.Context, opts SearchOpt
 					isMatch := false
 					switch {
 					case opts.IsRegex:
-						isMatch = re.Match(content)
+						isMatch = reMatch(content)
 					case opts.CaseSensitive:
 						isMatch = bytes.Contains(content, queryBytes)
 					case queryIsASCII:
 						isMatch = containsFoldASCIIBytes(content, queryLowerBytes)
 					default:
-						isMatch = containsFoldRune(content, queryLowerRunes)
+						isMatch = queryFold.contains(content)
 					}
 
 					if opts.InvertMatch {
@@ -526,17 +527,20 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 		return out, nil
 	}
 
-	var re *regexp.Regexp
+	var reMatch func([]byte) bool
 
 	if opts.IsRegex {
 		// LRU + TTL cache (M1): the lock is held only inside the cache
-		// helpers, so compilation and scanning run without it (F2).
-		compiled, err := se.compileCached(regexPattern(opts.Query, opts.CaseSensitive))
+		// helpers, so compilation and scanning run without it (F2). The
+		// literal prefilter (prefilter.go) skips the regex on lines that
+		// cannot match.
+		pattern := regexPattern(opts.Query, opts.CaseSensitive)
+		compiled, err := se.compileCached(pattern)
 		if err != nil {
 			return nil, fmt.Errorf("invalid regular expression: %w", err)
 		}
 
-		re = compiled
+		reMatch = regexMatcher(compiled, pattern)
 	}
 
 	queryLower := strings.ToLower(opts.Query)
@@ -554,7 +558,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 	queryLowerBytes := []byte(queryLower)
 	// Rune-wise fold path needs the query as pre-lowered runes; decoding them
 	// once here keeps the per-line compare fully allocation-free (F3).
-	var queryLowerRunes []rune
+	var queryFold *foldRuneMatcher
 	// Secondary (AND) matcher, built once per search via the shared builder so
 	// its semantics exactly match FilterLines' refine path (M6). Returns nil
 	// when there is no secondary query, matching the previous inlined behavior.
@@ -564,7 +568,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 	}
 
 	if !opts.IsRegex && !opts.CaseSensitive && !queryIsASCII {
-		queryLowerRunes = []rune(queryLower)
+		queryFold = newFoldRuneMatcher([]rune(queryLower))
 	}
 
 	chunkSize := int64(3000)
@@ -625,13 +629,13 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 				err := se.indexer.ScanLinesRetry(startIdx, count, func(idx int64, content []byte) bool {
 					isMatch := false
 					if opts.IsRegex { //nolint:gocritic // distinct boolean flags; a switch is not applicable
-						isMatch = re.Match(content)
+						isMatch = reMatch(content)
 					} else if opts.CaseSensitive {
 						isMatch = bytes.Contains(content, queryBytes)
 					} else if queryIsASCII {
 						isMatch = containsFoldASCIIBytes(content, queryLowerBytes)
 					} else {
-						isMatch = containsFoldRune(content, queryLowerRunes)
+						isMatch = queryFold.contains(content)
 					}
 
 					if opts.MatchAll {
@@ -727,19 +731,20 @@ func (se *SearchEngine) buildSecondaryMatcher(opts SearchOptions) (func([]byte) 
 
 	switch {
 	case opts.IsRegex:
-		compiled, err := se.compileCached(regexPattern(opts.SecondaryQuery, opts.CaseSensitive))
+		pattern := regexPattern(opts.SecondaryQuery, opts.CaseSensitive)
+		compiled, err := se.compileCached(pattern)
 		if err != nil {
 			return nil, fmt.Errorf("invalid secondary regular expression: %w", err)
 		}
 
-		return compiled.Match, nil
+		return regexMatcher(compiled, pattern), nil
 	case opts.CaseSensitive:
 		q2 := []byte(opts.SecondaryQuery)
 		return func(c []byte) bool { return bytes.Contains(c, q2) }, nil
 	default:
 		lower2 := strings.ToLower(opts.SecondaryQuery)
 		b2 := []byte(lower2)
-		r2 := []rune(lower2)
+		f2 := newFoldRuneMatcher([]rune(lower2))
 		a2 := isASCII(opts.SecondaryQuery)
 
 		return func(c []byte) bool {
@@ -747,7 +752,7 @@ func (se *SearchEngine) buildSecondaryMatcher(opts SearchOptions) (func([]byte) 
 				return containsFoldASCIIBytes(c, b2)
 			}
 
-			return containsFoldRune(c, r2)
+			return f2.contains(c)
 		}, nil
 	}
 }
@@ -774,25 +779,39 @@ func (se *SearchEngine) FilterLines(ctx context.Context, opts SearchOptions, lin
 		return nil, err
 	}
 
+	return se.filterByRuns(ctx, secMatch, lines)
+}
+
+// spanMaxGap: a read span in filterByRuns may bridge up to this many
+// unlisted lines between two listed ones; reading a few extra lines is far
+// cheaper than a pread per line. ScanLines bounds its own read buffer, so the
+// span length needs no cap.
+const spanMaxGap = 16
+
+// filterByRuns returns the lines (ascending) whose content satisfies keep.
+//
+// (S1) It walks the list in spans and bulk-reads each span with one
+// ScanLines pass instead of one pread-per-line GetLineBytes: refining a
+// 1M-match result used to issue 1M single-line preads, the same gap the
+// export paths closed in round-1 C3 (measured ~15x there). A span may bridge
+// small gaps of unlisted lines, which the callback skips. A span whose bulk
+// pass fails falls back to per-line reads (filterFallback), so the old
+// semantics hold: identical trimming, any unreadable line fails the filter.
+func (se *SearchEngine) filterByRuns(ctx context.Context, keep func([]byte) bool, lines []int64) ([]int64, error) {
 	out := make([]int64, 0, len(lines))
 
-	// (S1) The refine pass walks the ascending line list in contiguous runs
-	// and bulk-reads each run with one ScanLines pass instead of one
-	// pread-per-match GetLineBytes: refining a 1M-match primary result used
-	// to issue 1M single-line preads — the same gap the export paths closed
-	// in round-1 C3 (measured ~15x there). A run whose bulk pass fails falls
-	// back to per-line reads (filterFallback) so the old semantics —
-	// identical trimming, any unreadable line fails the filter — hold.
 	i := 0
 	for i < len(lines) {
 		runEnd := i + 1
-		for runEnd < len(lines) && lines[runEnd] == lines[runEnd-1]+1 {
+		for runEnd < len(lines) &&
+			lines[runEnd] > lines[runEnd-1] &&
+			lines[runEnd]-lines[runEnd-1] <= spanMaxGap {
 			runEnd++
 		}
 
 		run := lines[i:runEnd]
 
-		kept, serr := se.filterRun(ctx, secMatch, run, out)
+		kept, serr := se.filterRun(ctx, keep, run, out)
 		if serr == nil {
 			out = kept
 			i = runEnd
@@ -806,7 +825,7 @@ func (se *SearchEngine) FilterLines(ctx context.Context, opts SearchOptions, lin
 			return nil, serr
 		}
 
-		if ferr := se.filterFallback(ctx, secMatch, run, &out); ferr != nil {
+		if ferr := se.filterFallback(ctx, keep, run, &out); ferr != nil {
 			return nil, ferr
 		}
 
@@ -816,15 +835,22 @@ func (se *SearchEngine) FilterLines(ctx context.Context, opts SearchOptions, lin
 	return out, nil
 }
 
-// filterRun bulk-matches one contiguous run of line indices with a single
-// ScanLines pass, appending surviving indices to out. The error is either the
-// scan failure (caller falls back to per-line reads) or ctx.Err() when the
-// bulk pass stopped early on cancellation (seen < len(run) disambiguates a
-// canceled stop from a full pass, since a false return is a clean stop).
-func (se *SearchEngine) filterRun(ctx context.Context, secMatch func([]byte) bool, run []int64, out []int64) ([]int64, error) {
+// filterRun bulk-reads the span run[0]..run[len-1] with a single ScanLines
+// pass and appends the listed lines that satisfy keep to out. Unlisted lines
+// inside the span are skipped. The error is either the scan failure (caller
+// falls back to per-line reads) or ctx.Err() when the pass stopped early on
+// cancellation.
+func (se *SearchEngine) filterRun(ctx context.Context, keep func([]byte) bool, run []int64, out []int64) ([]int64, error) {
+	base := len(out)
 	seen := 0
+	next := 0 // index in run of the next listed line
+	span := run[len(run)-1] - run[0] + 1
 
-	serr := se.indexer.ScanLines(run[0], int64(len(run)), func(idx int64, content []byte) bool {
+	serr := se.indexer.ScanLines(run[0], span, func(idx int64, content []byte) bool {
+		if next >= len(run) || idx != run[next] {
+			return true
+		}
+		next++
 		seen++
 
 		if seen&0xff == 0 {
@@ -835,18 +861,18 @@ func (se *SearchEngine) filterRun(ctx context.Context, secMatch func([]byte) boo
 			}
 		}
 
-		if secMatch(content) {
+		if keep(content) {
 			out = append(out, idx)
 		}
 
 		return true
 	})
 	if serr != nil {
-		return out, serr
+		return out[:base], serr
 	}
 
-	if ctxErr := ctx.Err(); ctxErr != nil && int64(seen) < int64(len(run)) {
-		return out, ctxErr
+	if ctxErr := ctx.Err(); ctxErr != nil && seen < len(run) {
+		return out[:base], ctxErr
 	}
 
 	return out, nil
@@ -931,36 +957,7 @@ func containsFoldASCII(s, sub string) bool {
 // zero-copy ScanLines search path so matching never materializes a string for
 // the (common) non-matching lines.
 func containsFoldASCIIBytes(s, sub []byte) bool {
-	n, m := len(s), len(sub)
-	if m == 0 {
-		return true
-	}
-
-	if m > n {
-		return false
-	}
-
-	for i := 0; i <= n-m; i++ {
-		ok := true
-
-		for j := range m {
-			c := s[i+j]
-			if 'A' <= c && c <= 'Z' {
-				c += 'a' - 'A'
-			}
-
-			if c != sub[j] {
-				ok = false
-				break
-			}
-		}
-
-		if ok {
-			return true
-		}
-	}
-
-	return false
+	return indexFoldASCII(s, sub) >= 0
 }
 
 // containsFoldRune is the non-ASCII counterpart of containsFoldASCIIBytes: it
@@ -984,11 +981,170 @@ func containsFoldASCIIBytes(s, sub []byte) bool {
 // its combining dot. Realistic log content (Cyrillic, Greek, accented Latin)
 // folds identically under both.
 func containsFoldRune(content []byte, queryLower []rune) bool {
-	m := len(queryLower)
-	if m == 0 {
-		return true
+	return newFoldRuneMatcher(queryLower).contains(content)
+}
+
+// foldRuneMatcher is containsFoldRune with the per-query work (anchor choice,
+// its case variants) done once per search instead of once per line.
+//
+// The anchor is the query's rarest rune (runeRarity): a frequent first letter
+// (Cyrillic "в", "п") yields a candidate in nearly every word.
+//
+// Candidate anchors: every rune r with unicode.ToLower(r) == anchor. They are
+// the members of the anchor's simple-fold orbit that lower to it, plus U+0130
+// (İ lowers to i but is outside i's orbit); at most 3 exist. Each is found
+// with bytes.Index (SIMD) instead of decoding every rune.
+type foldRuneMatcher struct {
+	query []rune
+	p     int // anchor position in query
+	encs  [4][utf8.UTFMax]byte
+	lens  [4]int
+	n     int
+	slow  bool // the query holds RuneError: decode every rune instead
+}
+
+func newFoldRuneMatcher(queryLower []rune) *foldRuneMatcher {
+	f := &foldRuneMatcher{query: queryLower}
+	if len(queryLower) == 0 {
+		return f
 	}
 
+	// RuneError has no byte form to search for, and the backward check in
+	// contains relies on every query rune being valid.
+	best := 0
+	for k, r := range queryLower {
+		if r == utf8.RuneError {
+			f.slow = true
+			return f
+		}
+		if score := runeRarity(r); k == 0 || score < best {
+			f.p, best = k, score
+		}
+	}
+
+	anchor := queryLower[f.p]
+	add := func(r rune) {
+		if f.n < len(f.encs) {
+			f.lens[f.n] = utf8.EncodeRune(f.encs[f.n][:], r)
+			f.n++
+		}
+	}
+	for r := anchor; ; {
+		if unicode.ToLower(r) == anchor {
+			add(r)
+		}
+		r = unicode.SimpleFold(r)
+		if r == anchor {
+			break
+		}
+	}
+	if anchor == 'i' {
+		add('\u0130')
+	}
+
+	return f
+}
+
+func (f *foldRuneMatcher) contains(content []byte) bool {
+	if len(f.query) == 0 {
+		return true
+	}
+	if f.slow {
+		return containsFoldRuneSlow(content, f.query)
+	}
+
+	// next[k]: next occurrence of candidate k at or after i (-2 unknown,
+	// -1 none left), kept until passed so a missing candidate is searched
+	// for once, not once per hit of another candidate.
+	next := [4]int{-2, -2, -2, -2}
+	for i := 0; i < len(content); {
+		pos, size := -1, 0
+		for k := range f.n {
+			if next[k] != -1 && next[k] < i {
+				if j := bytes.Index(content[i:], f.encs[k][:f.lens[k]]); j < 0 {
+					next[k] = -1
+				} else {
+					next[k] = i + j
+				}
+			}
+			if next[k] >= 0 && (pos < 0 || next[k] < pos) {
+				pos, size = next[k], f.lens[k]
+			}
+		}
+		if pos < 0 {
+			return false
+		}
+		// The candidate is a valid rune and so a rune boundary: its lead byte
+		// is never a continuation byte. Decoding backwards from it gives the
+		// same runes as decoding forwards whenever those runes are valid, and
+		// an invalid rune never equals a (valid) query rune.
+		if foldRuneAt(content[pos+size:], f.query[f.p+1:]) && foldRuneBefore(content[:pos], f.query[:f.p]) {
+			return true
+		}
+		i = pos + size
+	}
+
+	return false
+}
+
+// foldRuneBefore reports whether content ends with the folded runes of want.
+func foldRuneBefore(content []byte, want []rune) bool {
+	end := len(content)
+	for k := len(want) - 1; k >= 0; k-- {
+		if end == 0 {
+			return false
+		}
+
+		r, size := utf8.DecodeLastRune(content[:end])
+		if unicode.ToLower(r) != want[k] {
+			return false
+		}
+
+		end -= size
+	}
+
+	return true
+}
+
+// runeRarity ranks how common a lower-case rune is in log text: lower is
+// rarer. Letters follow English and Ukrainian/Russian letter frequency;
+// space, digits and log punctuation are the most common; anything else
+// (other scripts, symbols) counts as rare.
+func runeRarity(r rune) int {
+	if r < 0x80 {
+		return asciiRarity[r]
+	}
+	if i := strings.IndexRune(cyrillicByFrequency, r); i >= 0 {
+		return 40 + utf8.RuneCountInString(cyrillicByFrequency[:i])
+	}
+
+	return 10
+}
+
+// cyrillicByFrequency lists Cyrillic letters from rarest to most common.
+const cyrillicByFrequency = "ґїєъэщфцюшжхйчгбзьяымдукпслврітнеиао"
+
+var asciiRarity = func() [128]int {
+	var t [128]int
+	for i := range t {
+		t[i] = 20 // other punctuation
+	}
+	// Letters, rarest first.
+	for i, c := range "zqxjkvbpygfwmucldrhsnioate" {
+		t[c] = 40 + i
+	}
+	for c := '0'; c <= '9'; c++ {
+		t[c] = 70
+	}
+	for _, c := range " .,:=-/_\t" {
+		t[c] = 90
+	}
+
+	return t
+}()
+
+// containsFoldRuneSlow decodes and lowers every rune of content.
+func containsFoldRuneSlow(content []byte, queryLower []rune) bool {
 	first := queryLower[0]
 
 	for i := 0; i < len(content); {
@@ -1104,124 +1260,42 @@ func (se *SearchEngine) ApplyAdvancedFilters(ctx context.Context, opts SearchOpt
 		}
 	}
 
-	// Tiny LRU-ish cache for nearby window reads (line index → content).
-	// Bounded to keep memory flat on huge match sets.
-	const cacheCap = 256
-	type cacheEntry struct {
-		ln  int64
-		txt []byte
-	}
-	cache := make([]cacheEntry, 0, cacheCap)
-	// getLine hands out caller-owned []byte lines from GetLineBytes — one copy
-	// per line, where the old GetLine(string) cache followed by []byte(content)
-	// at every use made two copies per line (plus one more per nearby window
-	// line). The cached slices are read-only and never mutated.
-	getLine := func(ln int64) ([]byte, error) {
-		for _, c := range slices.Backward(cache) {
-			if c.ln == ln {
-				return c.txt, nil
-			}
-		}
-		txt, err := se.indexer.GetLineBytes(ln)
-		if err != nil {
-			return nil, err
-		}
-		if len(cache) >= cacheCap {
-			// drop oldest half
-			cache = append(cache[:0], cache[cacheCap/2:]...)
-		}
-		cache = append(cache, cacheEntry{ln: ln, txt: txt})
-		return txt, nil
-	}
-
-	total := se.indexer.TotalLines()
-	out := make([]int64, 0, min(len(lines), 4096)) // modest growth; append grows as needed
-
-	for i, ln := range lines {
-		if i&0xff == 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			default:
-			}
-		}
-
-		b, err := getLine(ln)
-		if err != nil {
-			return nil, err
-		}
-
+	// keepLine applies the per-line filters (exclude, level, time).
+	keepLine := func(b []byte) bool {
 		if needExclude {
-			drop := false
 			for _, m := range excludeMatchers {
 				if m(b) {
-					drop = true
-					break
+					return false
 				}
-			}
-			if drop {
-				continue
 			}
 		}
 
 		if needLevels && !allowLevel[lineLevelBytes(b)] {
-			continue
+			return false
 		}
 
 		if needTime {
 			ts, ok := parseLineTimeBytes(b)
 			if !ok {
-				if opts.TimeRequireStamp {
-					continue
-				}
-			} else {
-				if !from.IsZero() && ts.Before(from) {
-					continue
-				}
-				if !to.IsZero() && ts.After(to) {
-					continue
-				}
+				return !opts.TimeRequireStamp
+			}
+			if !from.IsZero() && ts.Before(from) {
+				return false
+			}
+			if !to.IsZero() && ts.After(to) {
+				return false
 			}
 		}
 
-		if needNearby {
-			var start, end int64
-			switch mode {
-			case "before":
-				start = max(ln-int64(win), 0)
-				end = ln
-			case "after":
-				start = ln + 1
-				end = ln + 1 + int64(win)
-			default:
-				start = max(ln-int64(win), 0)
-				end = ln + 1 + int64(win)
-			}
-			if end > total {
-				end = total
-			}
-			found := false
-			for j := start; j < end; j++ {
-				if j == ln {
-					continue
-				}
-				nb, e := getLine(j)
-				if e != nil {
-					continue
-				}
-				if nearbyMatch(nb) {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-
-		out = append(out, ln)
+		return true
 	}
-	return out, nil
+
+	if !needNearby {
+		// Only the line itself is needed: read the list in spans.
+		return se.filterByRuns(ctx, keepLine, lines)
+	}
+
+	return se.nearbyFilter(ctx, lines, keepLine, nearbyMatch, mode, int64(win))
 }
 
 // ExpandMatchesWithContext inserts neighboring line indices around each match.

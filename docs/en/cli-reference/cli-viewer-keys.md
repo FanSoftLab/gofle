@@ -2,7 +2,7 @@
 
 > **Content type**: Reference — all keybindings in the `gofle` terminal viewer.
 > **Audience**: CLI users
-> **Verified**: 2026-10-29 — matches `cmd/gofle/internal/viewer/*.go`
+> **Verified**: 2026-10-29 — matches `cmd/gofle/internal/tui/*.go`; Mouse Support section verified 2026-12-18 (`mouse.go`)
 
 ## Purpose
 
@@ -85,11 +85,36 @@ Not available in terminal viewer. Use keybindings above.
 
 ## Mouse Support
 
-- **Scroll wheel**: Scroll log/results
-- **Click**: Focus pane, select line
-- **Drag**: Select text (for `Ctrl+C`)
+Mouse capture is on by default. Press `M` to turn it off or on; the choice is
+saved as `cli_mouse` in `settings.json`. When mouse capture is on, the terminal
+does not select text with a plain drag: hold `Shift` while you drag to copy
+text with the terminal.
 
-Mouse support depends on terminal emulator (most modern terminals support it).
+### Main view
+
+| Action | Result |
+|--------|--------|
+| Wheel | Scroll the pane under the pointer (3 rows per step) |
+| Click a log row | Focus the log pane |
+| Drag on log rows | Select lines; the pane scrolls when you drag past its top or bottom edge |
+| Double-click a log row | Select that line |
+| Click a result | Move the match cursor and scroll the log to that line |
+| Double-click a result | Same as click, then focus the log pane |
+| Click or drag a scrollbar | Jump to that position |
+| Click a pane header | Focus that pane |
+| Left-click a tab | Switch to that tab |
+| Middle-click a tab | Close that tab |
+
+### Overlays (lists and forms)
+
+| Action | Result |
+|--------|--------|
+| Wheel | Move the list cursor |
+| Click | Select the item or form field |
+| Double-click | Open the item (same as `Enter`) |
+
+The terminal emulator must report mouse events (xterm-compatible mouse mode).
+Most modern terminals do.
 
 ## Search Input Mode
 
@@ -139,7 +164,8 @@ When `F2` / `,` opens settings:
 
 ## Tab Indicators
 
-Tab bar shows:
+The tab row appears when two or more tabs are open. It is hidden when the
+terminal is smaller than 60 columns or 18 rows. The tab row shows:
 - Tab name (truncated)
 - Group color indicator (if grouped)
 - Remote badge: `SSH` / `FTP` (for remote tabs)
@@ -153,6 +179,8 @@ Bottom bar shows:
 - Follow state: `Tail: ACTIVE` / `Tail: PAUSED` / `Tail: —`
 - Search state: `Results Only` badge (press `r` to toggle)
 - Current time (optional)
+- `mouse off` when mouse capture is off
+- Key hints: only the hints that fit the terminal width are shown
 
 ## Color Highlighting
 

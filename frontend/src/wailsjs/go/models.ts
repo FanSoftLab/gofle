@@ -150,6 +150,8 @@ export namespace config {
 	    key_passphrase: string;
 	    protocol?: string;
 	    tls_mode?: string;
+	    has_password?: boolean;
+	    has_key_passphrase?: boolean;
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
@@ -163,6 +165,8 @@ export namespace config {
 	        this.key_passphrase = source["key_passphrase"];
 	        this.protocol = source["protocol"];
 	        this.tls_mode = source["tls_mode"];
+	        this.has_password = source["has_password"];
+	        this.has_key_passphrase = source["has_key_passphrase"];
 	    }
 	}
 

@@ -20,7 +20,9 @@ Document the JSON configuration files used by GoFLE for persistence.
 
 | File | Purpose | Encrypted Fields |
 |------|---------|------------------|
-| `settings.json` | UI settings, theme, language, window geometry, secret key | `secret_key` (AES-GCM key) |
+| `settings.json` | UI settings, theme, language, window geometry | None |
+| `secret.key` | Master key for stored credentials, when no OS credential store is available | Is the key (0600) |
+| `secret.keyring` | Marker: the master key is in the OS credential store. Do not delete while passwords are stored | None |
 | `recent.json` | Recent files list (local, SSH, FTP) | SSH passwords, FTP passwords |
 | `saved_tabs.json` | Session snapshot (when enabled) | SSH passwords, FTP passwords |
 | `search_presets.json` | Named advanced filter presets | None |
@@ -88,15 +90,16 @@ Document the JSON configuration files used by GoFLE for persistence.
 | `search_side` | string | `bottom`, `top`, `left`, `right` |
 | `startup_behavior` | string | `session`, `empty`, `open` |
 | `confirm_close_remote_tab` | bool | Prompt before closing remote tab |
+| `cli_mouse` | bool | CLI viewer mouse capture (key `M` toggles; default `true`) |
 | `max_recent` | int | Recent list capacity |
 | `max_history` | int | Search history capacity |
 | `ssh_timeout` | int | Connection timeout (seconds) |
 | `stall_timeout` | int | Download silence timeout (seconds) |
 | `auto_accept_host_key` | bool | Auto-trust unknown keys (dangerous) |
+| `remember_passwords` | bool | Store passwords/key passphrases (default `true`; `false` deletes stored ones) |
 | `conn_max_attempts` | int | Failed attempt limit per host |
 | `conn_window` | int | Attempt counting window (minutes) |
 | `conn_lockout` | int | Lockout duration (minutes) |
-| `secret_key` | string | Base64 AES-GCM key (generated once) |
 
 ---
 
@@ -169,7 +172,7 @@ Document the JSON configuration files used by GoFLE for persistence.
 | `canonical_key` | string | Dedup key: `scheme://host:port/path` |
 | `last_opened` | string | ISO 8601 timestamp |
 
-**Encryption**: Passwords and passphrases encrypted with AES-GCM using `secret_key` from `settings.json`. Never stored in plaintext.
+**Encryption**: Usernames, passwords and passphrases are encrypted (see [Encryption Details](#encryption-details)). Never stored in plaintext.
 
 ---
 
@@ -276,15 +279,17 @@ Document the JSON configuration files used by GoFLE for persistence.
 
 ## Encryption Details
 
-- **Algorithm**: AES-GCM (256-bit key)
-- **Key**: 32-byte random key generated once, stored in `settings.json` as base64
+- **Algorithm**: AES-256-GCM. Values look like `v2:<hex nonce+ciphertext>`; the AES key is HKDF-SHA256 of the master key
+- **Master key**: 32 random bytes, generated once. Kept in the OS credential store (service `gofle`) when available, else in `secret.key` (0600). `GOFLE_KEYRING=off` forces the file
 - **Nonce**: Random per-encryption, stored with ciphertext
-- **Scope**: Only SSH passwords, key passphrases, FTP passwords
-- **Never encrypted**: File paths, hostnames, usernames, settings, presets
+- **Scope**: SSH/FTP usernames, passwords, key passphrases
+- **Never encrypted**: File paths, hostnames, settings, presets
+- **Older values**: Values without the `v2:` prefix (Argon2id-derived key, older builds) are still read and rewritten as `v2:` on start. Older GoFLE builds cannot read `v2:` values
+- **Permissions**: The config directory is set to 0700 and its files to 0600 on every start
 
 ## Backup & Migration
 
-**Backup**: Copy entire config directory.
+**Backup**: Copy entire config directory. If `secret.keyring` is present, the master key is in the OS credential store and is not in the copy: restored passwords decrypt only on a machine whose store holds that key. Otherwise re-enter them.
 
 **Migration**: Config files are forward-compatible. New fields get defaults. Downgrade may lose new settings.
 

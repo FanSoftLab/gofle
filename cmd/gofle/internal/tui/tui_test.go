@@ -637,32 +637,13 @@ func TestModelOnlyMatchesFilterView(t *testing.T) {
 		t.Fatal("onlyMatches not enabled after 'r'")
 	}
 
-	// The filter view renders exactly len(matches) body lines.
-	v := m.View()
-	lines := strings.Split(v, "\n")
-	statusLineIdx := -1
-
-	for i, l := range lines {
-		// Status bar uses "lines N" in full mode, "results" in compact mode.
-		if strings.Contains(l, "lines ") || strings.Contains(l, "results") {
-			statusLineIdx = i
-			break
-		}
-	}
-
-	if statusLineIdx < 0 {
-		t.Fatalf("status line not found in view:\n%s", v)
-	}
-
+	// The filter view renders exactly len(matches) non-empty body rows; the
+	// rest of the pane holds only the scrollbar track.
 	n := 0
-
-	for i := range statusLineIdx {
-		line := strings.TrimSpace(lines[i])
-		if line == "" || strings.Contains(line, "AND in results:") {
-			continue // permanent AND-filter chrome is not a body row
+	for _, row := range strings.Split(m.bodyView().body, "\n") {
+		if strings.TrimRight(stripANSI(row), " │┃") != "" {
+			n++
 		}
-
-		n++
 	}
 
 	if n != len(m.matches) {
@@ -1174,7 +1155,7 @@ func TestKeepMatchVisibleWrapCentersMatchOnScreen(t *testing.T) {
 				cursor, above, need, m.top, m.topWrap)
 		}
 
-		body := m.bodyView()
+		body := m.bodyView().body
 		if !strings.Contains(body, fmt.Sprintf("LONG-%03d", mc)) && !strings.Contains(body, fmt.Sprintf("short-%03d", mc)) {
 			t.Errorf("cursor %d: rendered body does not show the matched line %d (top=%d topWrap=%d)",
 				cursor, mc, m.top, m.topWrap)
@@ -1231,7 +1212,7 @@ func TestResultsEnterResetsTopWrap(t *testing.T) {
 		t.Errorf("topWrap = %d, want 0 after enter", m.topWrap)
 	}
 
-	if !strings.Contains(m.bodyView(), "LONG-050") {
+	if !strings.Contains(m.bodyView().body, "LONG-050") {
 		t.Error("rendered body does not start at the jumped-to match")
 	}
 }
@@ -1254,7 +1235,7 @@ func TestRunGotoResetsTopWrap(t *testing.T) {
 		t.Errorf("topWrap = %d, want 0 after goto", m.topWrap)
 	}
 
-	if !strings.Contains(m.bodyView(), "LONG-050") {
+	if !strings.Contains(m.bodyView().body, "LONG-050") {
 		t.Error("rendered body does not start at the goto target")
 	}
 }

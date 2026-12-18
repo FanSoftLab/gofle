@@ -109,7 +109,7 @@ Click **Connect**.
 
 ## Security Notes
 
-- Passwords/keys encrypted at rest with AES-GCM in `recent.json`
+- Passwords and key passphrases encrypted at rest with AES-256-GCM in `recent.json`; the key is in the OS credential store when available
 - Private key passphrase never stored
 - Temp file: `os.CreateTemp("", "GoFLE-ssh-*.log")` — auto-deleted on tab close
 - No telemetry, no background connections

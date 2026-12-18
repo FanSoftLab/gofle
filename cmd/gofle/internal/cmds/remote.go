@@ -563,11 +563,12 @@ func sortRemoteEntries(entries []remote.DirEntry) {
 // printRemoteMenu renders the numbered directory menu for cur, with "0" as the
 // entry that ascends to the parent.
 func printRemoteMenu(out io.Writer, cur string, entries []remote.DirEntry) {
-	_, _ = fmt.Fprintf(out, "\n%s\n", cur)
+	_, _ = fmt.Fprintf(out, "\n%s\n", shared.TerminalSafe(cur))
 	_, _ = fmt.Fprintln(out, " 0. .. (up)")
 
 	for i, e := range entries {
-		_, _ = fmt.Fprintf(out, " %d. %s%s\n", i+1, entryMarker(e.Kind), e.Name)
+		// Names come from the remote server: never trust them with the terminal.
+		_, _ = fmt.Fprintf(out, " %d. %s%s\n", i+1, entryMarker(e.Kind), shared.TerminalSafe(e.Name))
 	}
 
 	_, _ = fmt.Fprint(out, "Select> ")

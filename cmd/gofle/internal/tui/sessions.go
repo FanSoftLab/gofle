@@ -197,14 +197,9 @@ func sessionLabel(s *fileSession) string {
 	if name == "" || name == "." {
 		name = s.target
 	}
-	if len(name) > 20 {
-		name = name[:19] + "…"
-	}
+	name = truncateRunes(safeText(name), 20)
 	if s.groupTitle != "" {
-		g := s.groupTitle
-		if len(g) > 8 {
-			g = g[:7] + "…"
-		}
+		g := truncateRunes(safeText(s.groupTitle), 8)
 		return g + "/" + name
 	}
 	return name
@@ -352,13 +347,13 @@ func (m model) tabsBar() string {
 		cell := fmt.Sprintf(" %d:%s ", i+1, label)
 		switch {
 		case i == m.activeSession:
-			b.WriteString(matchCursorStyle.Render(cell))
+			cell = tabActiveStyle.Render(cell)
 		case s != nil && s.groupColor != "":
-			st := lipgloss.NewStyle().Foreground(lipgloss.Color(s.groupColor))
-			b.WriteString(st.Render(cell))
+			cell = lipgloss.NewStyle().Foreground(lipgloss.Color(s.groupColor)).Render(cell)
 		default:
-			b.WriteString(dimStyle.Render(cell))
+			cell = tabIdleStyle.Render(cell)
 		}
+		b.WriteString(zoneMark(fmt.Sprintf("tab:%d", i), cell))
 	}
 	return b.String()
 }
@@ -385,4 +380,15 @@ func (m *model) tabKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// truncateRunes shortens s to at most n runes, ending in "…" when cut. It
+// cuts on rune boundaries: a byte slice could split a UTF-8 sequence.
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+
+	return string(r[:n-1]) + "…"
 }

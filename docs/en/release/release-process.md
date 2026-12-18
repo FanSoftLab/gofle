@@ -115,7 +115,7 @@ checksum:
 release:
   github:
     owner: FanSoftLab
-    name: GoFLE
+    name: gofle
   draft: false
   prerelease: false
   name_template: "GoFLE {{.Version}}"
@@ -168,15 +168,17 @@ Accessible via:
 
 | Artifact | Description |
 |----------|-------------|
-| `GoFLE-linux-amd64.tar.gz` | Linux GUI (amd64) |
-| `GoFLE-linux-arm64.tar.gz` | Linux GUI (arm64) |
-| `GoFLE-windows-amd64.zip` | Windows GUI (amd64) |
-| `GoFLE-windows-arm64.zip` | Windows GUI (arm64) |
-| `gofle-linux-amd64.tar.gz` | Linux CLI (amd64) |
-| `gofle-linux-arm64.tar.gz` | Linux CLI (arm64) |
-| `gofle-windows-amd64.zip` | Windows CLI (amd64) |
-| `gofle-windows-arm64.zip` | Windows CLI (arm64) |
-| `GoFLE-2.1.0_checksums.txt` | SHA256 checksums |
+| `gofle-linux-amd64` | Linux GUI (amd64), bare binary |
+| `gofle-windows-amd64.exe` | Windows GUI (amd64), bare binary |
+| `gofle-third-party-licenses.zip` | `LICENSE.md`, `LICENSES.md` and `third_party/licenses/` for the GUI binaries |
+| `gofle_<version>_Linux_x86_64.tar.gz` | Linux CLI (amd64) |
+| `gofle_<version>_Linux_arm64.tar.gz` | Linux CLI (arm64) |
+| `gofle_<version>_Windows_x86_64.zip` | Windows CLI (amd64) |
+| `gofle_<version>_Windows_arm64.zip` | Windows CLI (arm64) |
+| `checksums.txt` | SHA256 checksums |
+
+Every CLI archive contains `LICENSE.md`, `LICENSES.md`, `README.md`,
+`CHANGELOG.md` and `third_party/licenses/`.
 
 ---
 

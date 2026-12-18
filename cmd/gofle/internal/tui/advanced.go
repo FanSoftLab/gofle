@@ -363,6 +363,8 @@ func (m model) advancedFormView() string {
 
 	for i := 0; i < advFieldCount && i < len(m.advForm); i++ {
 		label := fmt.Sprintf("%-16s", advFieldLabels[i]+":")
+		edge := zoneEdge("af:" + strconv.Itoa(i))
+		b.WriteString(edge)
 		if i == m.advFocus {
 			b.WriteString(keyStyle.Render("▸ " + label))
 			b.WriteString(m.advForm[i].View())
@@ -376,7 +378,7 @@ func (m model) advancedFormView() string {
 				b.WriteString(val)
 			}
 		}
-		b.WriteString("\n")
+		b.WriteString(edge + "\n")
 		if i == m.advFocus {
 			b.WriteString(dimStyle.Render("    " + advFieldHints[i]))
 			b.WriteString("\n")
@@ -579,10 +581,9 @@ func (m model) topUniqueView() string {
 		e := m.topEntries[i]
 		line := fmt.Sprintf("%6d  %s", e.Count, truncate(e.Text, max(m.width-12, 20)))
 		if i == m.topCursor {
-			b.WriteString(matchCursorStyle.Render(line))
-		} else {
-			b.WriteString(line)
+			line = matchCursorStyle.Render(line)
 		}
+		b.WriteString(zoneMark("tu:"+strconv.Itoa(i), line))
 		b.WriteString("\n")
 	}
 	return b.String()
@@ -749,10 +750,9 @@ func (m model) presetView() string {
 	for i, p := range m.presetList {
 		line := fmt.Sprintf("%2d  %s", i+1, p.Name)
 		if i == m.presetCursor {
-			b.WriteString(matchCursorStyle.Render(line))
-		} else {
-			b.WriteString(line)
+			line = matchCursorStyle.Render(line)
 		}
+		b.WriteString(zoneMark("pr:"+strconv.Itoa(i), line))
 		b.WriteString("\n")
 	}
 	return b.String()

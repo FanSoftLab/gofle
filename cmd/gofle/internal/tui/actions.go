@@ -65,6 +65,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = m2
 		}
 
+	case tea.MouseMsg:
+		cmd = m.handleMouse(msg)
+
 	case remoteOpenedMsg:
 		m.applyRemoteOpened(msg)
 
@@ -103,6 +106,16 @@ func (m *model) resize(msg tea.WindowSizeMsg) {
 	m.width = msg.Width
 	m.fullHeight = msg.Height
 	m.recomputeHeight()
+	// A new width changes wrap-row counts and a new height changes the last
+	// screenful: re-clamp, or topWrap can point past the top line's rows and
+	// the pane can end with empty rows.
+	if m.idx != nil {
+		if m.tailOn {
+			m.scrollToEnd()
+		} else {
+			m.clampViewport()
+		}
+	}
 	m.searchInput.Width = msg.Width - 18
 	m.gotoInput.Width = msg.Width - 14
 	m.exportInput.Width = msg.Width - 10
@@ -440,12 +453,8 @@ func (m *model) navKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// as the "tab" string (terminals differ).
 	if m.effectiveSplit() && (msg.Type == tea.KeyTab || key == "tab" || key == "shift+tab") {
 		// Tab and Shift+Tab both toggle split focus (2 panes).
+		// The pane headers show which pane has focus.
 		m.splitFocus ^= 1
-		if m.splitFocus == 1 {
-			m.status = "pane: RESULTS  (↑↓ matches · Enter → log)"
-		} else {
-			m.status = "pane: LOG  (↑↓ scroll · Tab → results)"
-		}
 		return *m, nil
 	}
 
@@ -473,6 +482,10 @@ func (m *model) navKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.help = true
 	}
 
+	if key == "M" {
+		return *m, m.toggleMouse()
+	}
+
 	return *m, nil
 }
 
@@ -498,10 +511,12 @@ func (m *model) resultsPaneKey(key string) bool {
 		m.keepMatchVisible()
 		m.ensureResVisible()
 	case "pgup", "ctrl+u":
+		m.pauseFollow()
 		m.matchCursor = max(0, m.matchCursor-m.height)
 		m.keepMatchVisible()
 		m.ensureResVisible()
 	case "pgdown", "pgdn", "ctrl+d":
+		m.pauseFollow()
 		m.matchCursor = min(len(m.matches)-1, m.matchCursor+m.height)
 		m.keepMatchVisible()
 		m.ensureResVisible()
@@ -518,7 +533,8 @@ func (m *model) resultsPaneKey(key string) bool {
 		// Reset topWrap so no stale wrapped-row offset hides the first
 		// visual rows of the target line.
 		m.splitFocus = 0
-		if !m.onlyMatches {
+		if !m.onlyMatches && len(m.matches) > 0 {
+			m.pauseFollow()
 			m.top = m.matches[m.matchCursor]
 			m.topWrap = 0
 			m.clampViewport()
@@ -904,6 +920,15 @@ func (m *model) persistViewMode() {
 	m.cfg.SaveDebounced()
 }
 
+// pauseFollow turns follow off for a jump to a match or a line: otherwise
+// the next followTick with new lines scrolls the log back to the end.
+func (m *model) pauseFollow() {
+	if m.tailOn {
+		m.tailOn = false
+		m.status = "follow paused (f to resume)"
+	}
+}
+
 // toggleTail switches follow/tail mode, jumping to the end of the view when it
 // is enabled.
 func (m *model) toggleTail() {
@@ -912,10 +937,7 @@ func (m *model) toggleTail() {
 		return
 	}
 
-	m.top = max(m.viewableEnd(), 0)
-	if !m.onlyMatches {
-		m.topWrap = 0
-	}
+	m.scrollToEnd()
 }
 
 // cycleViewMode cycles normal → results-only → split → normal.
@@ -1065,6 +1087,7 @@ func (m *model) toggleSelection() {
 	}
 
 	m.selActive = true
+	m.selByMouse = false
 	m.selAnchor = m.top
 	m.status = "selecting · scroll to extend · c copy · v/esc cancel"
 }
@@ -1216,6 +1239,7 @@ func (m *model) stepMatch(dir int) {
 		return
 	}
 
+	m.pauseFollow()
 	m.matchCursor = (m.matchCursor + dir) % len(m.matches)
 	if m.matchCursor < 0 {
 		m.matchCursor += len(m.matches)
@@ -1245,6 +1269,7 @@ func (m *model) gotoMatch(i int) {
 		i = len(m.matches) - 1
 	}
 
+	m.pauseFollow()
 	m.matchCursor = i
 	if m.onlyMatches {
 		m.top = int64(i)
@@ -1280,6 +1305,7 @@ func (m *model) runGoto() {
 		n = 0
 	}
 
+	m.pauseFollow()
 	m.top = n
 	// Drop any stale wrapped-row offset and clamp so the target line is the
 	// first visible row in both wrap and non-wrap modes.
@@ -1422,8 +1448,11 @@ func (lw *lineWriter) writeLine(b []byte) bool {
 // (~10M syscalls on a 10M-line full-file export, the shape benchmarked as
 // BenchmarkExportGetLineLoop at ~15x the bulk path).
 func (m *model) doExport(path string) {
+	// 0600, not os.Create's 0666&umask: an export copies log content, which
+	// often holds tokens, IPs or user data, so other local users must not
+	// read it by default.
 	//nolint:gosec // the export path is typed by the user in the export prompt; writing where they asked is the feature
-	f, err := os.Create(path)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		m.err = fmt.Errorf("failed to create export file: %w", err)
 		return
@@ -1695,6 +1724,8 @@ type recentPickerModel struct {
 	// should open the remote directory browser with that entry's credentials
 	// instead of opening the file.
 	browse bool
+	// lastClick detects a double-click on an entry (opens it, like Enter).
+	lastClick clickRecord
 }
 
 func (m recentPickerModel) Init() tea.Cmd { return nil }
@@ -1730,6 +1761,8 @@ func (m *recentPickerModel) ensureVisible() {
 
 func (m recentPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.MouseMsg:
+		return m.mouse(msg)
 	case tea.WindowSizeMsg:
 		m.height = msg.Height
 		m.ensureVisible()
@@ -1795,7 +1828,46 @@ func (m recentPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// mouse: the wheel moves the cursor, a click picks an entry, a double-click
+// opens it.
+func (m recentPickerModel) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if dir, ok := isWheel(msg); ok {
+		k := tea.KeyMsg{Type: tea.KeyDown}
+		if dir < 0 {
+			k = tea.KeyMsg{Type: tea.KeyUp}
+		}
+		return m.Update(k)
+	}
+	if !isLeftPress(msg) {
+		return m, nil
+	}
+	zone, ok := zoneAt(msg.X, msg.Y)
+	if !ok {
+		return m, nil
+	}
+	i, ok := zoneIndex(zone, "rc")
+	if !ok || i < 0 || i >= len(m.items) {
+		return m, nil
+	}
+	m.cursor = i
+	m.ensureVisible()
+	now := nowFunc()
+	if m.lastClick.target == zone && now.Sub(m.lastClick.at) <= doubleClickIn {
+		return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	m.lastClick = clickRecord{target: zone, at: now}
+
+	return m, nil
+}
+
 func (m recentPickerModel) View() string {
+	frame, rects := scanZones(m.frame())
+	setFrameZones(rects)
+
+	return frame
+}
+
+func (m recentPickerModel) frame() string {
 	var b strings.Builder
 	b.WriteString(headerStyle.Render("Open recent") + "\n\n")
 	b.WriteString(renderRecentList(m.items, m.cursor, m.top, m.visibleSlots()))

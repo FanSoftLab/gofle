@@ -490,6 +490,11 @@ func (a *App) Shutdown(_ context.Context) {
 		if err := a.cfg.ClearSavedSession(); err != nil {
 			slog.Warn("shutdown: failed to clear saved session", "err", err)
 		}
+
+		// No session will reopen them, so web uploads are no longer needed.
+		for _, tab := range a.tabs {
+			removeUploadDir(tab.FilePath)
+		}
 	}
 }
 

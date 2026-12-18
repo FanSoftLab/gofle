@@ -48,7 +48,7 @@ func (a *App) GetRecentFiles() ([]config.RecentFileItem, error) {
 				sshCopy.KeyPassphrase = ""
 			}
 
-			cp.SSH = &sshCopy
+			cp.SSH = redactSummary(&sshCopy)
 		}
 
 		recent[i] = cp
@@ -59,7 +59,19 @@ func (a *App) GetRecentFiles() ([]config.RecentFileItem, error) {
 
 // SaveSession persists the tab-bar structure pushed by the frontend (order,
 // groups, collapsed state, active tab). The frontend is the source of truth.
+//
+// The frontend only holds redacted summaries; each SSH tab's secrets are
+// filled back in from the live tab (or the stored login) before saving.
 func (a *App) SaveSession(s config.SavedSession) error {
+	s.Tabs = append([]config.SavedTabItem(nil), s.Tabs...)
+	for i := range s.Tabs {
+		if s.Tabs[i].SSH != nil {
+			cp := *s.Tabs[i].SSH
+			a.fillSummarySecrets(&cp, s.Tabs[i].ID)
+			s.Tabs[i].SSH = &cp
+		}
+	}
+
 	return a.cfg.SaveSession(s)
 }
 
@@ -90,7 +102,12 @@ func (a *App) SetMaxHistorySize(size int) error {
 
 // GetSavedSession returns the persisted tab-bar structure for restore on start.
 func (a *App) GetSavedSession() (config.SavedSession, error) {
-	return a.cfg.GetSavedSession(), nil
+	s := a.cfg.GetSavedSession()
+	for i := range s.Tabs {
+		s.Tabs[i].SSH = redactSummary(s.Tabs[i].SSH)
+	}
+
+	return s, nil
 }
 
 // ClearSavedSession drops the persisted tab-bar structure.
@@ -107,6 +124,7 @@ func (a *App) RestoreTab(item config.SavedTabItem) (*FileStatsResponse, error) {
 		}
 
 		summary := *item.SSH
+		a.fillSummarySecrets(&summary, item.ID)
 		proto := summary.Protocol
 		if proto == "" {
 			proto = remote.ProtocolSSH
@@ -255,6 +273,7 @@ func (a *App) GetSettings() (map[string]any, error) {
 		"ssh_connect_timeout_sec":  a.cfg.SSHConnectTimeoutSec,
 		"remote_stall_timeout_sec": a.cfg.RemoteStallTimeoutSec,
 		"auto_accept_host_key":     a.cfg.AutoAcceptHostKey,
+		"remember_passwords":       !a.cfg.DisablePasswordSaving,
 		"conn_max_attempts":        a.cfg.ConnMaxAttempts,
 		"conn_attempt_window_min":  a.cfg.ConnAttemptWindowMin,
 		"conn_lockout_min":         a.cfg.ConnLockoutMin,
@@ -348,6 +367,11 @@ func (a *App) SaveAppSettings(settings map[string]any) error {
 	if v, ok := settings["auto_accept_host_key"].(bool); ok {
 		a.cfg.AutoAcceptHostKey = v
 	}
+	forgetPasswords := false
+	if v, ok := settings["remember_passwords"].(bool); ok {
+		forgetPasswords = !v && !a.cfg.DisablePasswordSaving
+		a.cfg.DisablePasswordSaving = !v
+	}
 	if v, ok := asIntSetting(settings["conn_max_attempts"]); ok && v > 0 {
 		a.cfg.ConnMaxAttempts = v
 	}
@@ -405,11 +429,15 @@ func (a *App) SaveAppSettings(settings map[string]any) error {
 	saveTabs := a.cfg.SaveTabsExit
 	a.cfg.Mu.Unlock()
 
-	var clearErr error
+	var clearErr, forgetErr error
 	if !saveTabs {
 		clearErr = a.cfg.ClearSavedSession()
 	}
-	return errors.Join(clearErr, a.cfg.Save())
+	// Turning "remember passwords" off also drops the ones already stored.
+	if forgetPasswords {
+		forgetErr = a.cfg.ForgetStoredPasswords()
+	}
+	return errors.Join(clearErr, forgetErr, a.cfg.Save())
 }
 
 func asIntSetting(v any) (int, bool) {

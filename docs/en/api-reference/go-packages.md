@@ -32,7 +32,7 @@ func (i *FileIndexer) Close() error
 ```
 
 **Behavior**:
-- Builds `[]int64` of byte offsets (one per line)
+- Builds a compact table of line-start byte offsets (`offsetTable`: blocks of 64 lines, base offset + 2/4/8-byte deltas, ~2.2 bytes per line)
 - Uses `pread` for random access — no full file load
 - `UpdateIndex()` stats file, reads new bytes from last offset
 - Thread-safe with `sync.RWMutex`

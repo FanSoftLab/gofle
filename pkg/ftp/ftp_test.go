@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -198,5 +199,105 @@ func TestReadCertStore(t *testing.T) {
 
 	if len(missing) != 0 {
 		t.Fatalf("expected empty map for missing file, got %v", missing)
+	}
+}
+
+// A resumed TLS session must still go through the pin: Go skips
+// VerifyPeerCertificate on resumption, so the pin lives in VerifyConnection.
+// The pin is changed between two handshakes; the second (resumed) one must fail.
+func TestPinnedConnVerifierRunsOnResumedSession(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		Subject:      pkix.Name{CommonName: "test-ftp"},
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sum := sha256.Sum256(der)
+	fp := hex.EncodeToString(sum[:])
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}},
+		MinVersion:   tls.VersionTLS12,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+
+			go func() {
+				defer func() { _ = c.Close() }()
+
+				// Write one byte so the client reads the TLS 1.3 session ticket.
+				if tc, ok := c.(*tls.Conn); ok && tc.Handshake() == nil {
+					_, _ = tc.Write([]byte{1})
+				}
+			}()
+		}
+	}()
+
+	host := "pin.test:21"
+	store := filepath.Join(t.TempDir(), "ftp_certs")
+
+	if err := os.WriteFile(store, []byte(host+" "+fp+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // test: the pin under test replaces chain verification
+		VerifyConnection:   pinnedConnVerifier(newCertVerifier(store, host)),
+		ClientSessionCache: tls.NewLRUClientSessionCache(0),
+	}
+
+	dial := func() (bool, error) {
+		c, err := tls.Dial("tcp", ln.Addr().String(), cfg)
+		if err != nil {
+			return false, err
+		}
+		defer func() { _ = c.Close() }()
+
+		buf := make([]byte, 1)
+		_, _ = c.Read(buf)
+
+		return c.ConnectionState().DidResume, nil
+	}
+
+	if _, err := dial(); err != nil {
+		t.Fatalf("first handshake with matching pin: %v", err)
+	}
+
+	// Without a real resumption the test below would pass for the wrong reason.
+	if resumed, err := dial(); err != nil || !resumed {
+		t.Fatalf("second handshake: resumed=%v err=%v, want a resumed session", resumed, err)
+	}
+
+	if err := os.WriteFile(store, []byte(host+" deadbeef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed, err := dial()
+	if err == nil {
+		t.Fatalf("handshake after pin change succeeded (resumed=%v), want *CertMismatchError", resumed)
+	}
+
+	if _, ok := errors.AsType[*CertMismatchError](err); !ok {
+		t.Fatalf("err = %T %v, want *CertMismatchError", err, err)
 	}
 }

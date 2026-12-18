@@ -2827,15 +2827,18 @@ body.theme-light .help-about-value {
     color: var(--text-color);
     white-space: nowrap;
 }
-.help-lic-url a {
+.help-lic-url a,
+.help-licenses-note a {
     color: var(--log-info, #58a6ff);
     text-decoration: none;
     word-break: break-all;
 }
-body.theme-light .help-lic-url a {
+body.theme-light .help-lic-url a,
+body.theme-light .help-licenses-note a {
     color: #005a9e;
 }
-.help-lic-url a:hover {
+.help-lic-url a:hover,
+.help-licenses-note a:hover {
     text-decoration: underline;
     color: var(--accent-hover);
 }

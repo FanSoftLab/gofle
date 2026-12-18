@@ -1,161 +1,148 @@
 # Third-Party Licenses
 
-This document lists the open-source libraries and assets used by **Go Fast Log Explorer (GoFLE)**.
+This document lists the open-source libraries and assets that are part of the
+**Go Fast Log Explorer (GoFLE)** programs: the desktop/web app (`GoFLE`) and the
+CLI companion (`gofle`).
 
 Application license: **MIT** — see [LICENSE.md](LICENSE.md).
+
+The Go list covers every module compiled into the two programs on Linux,
+Windows and macOS (state: 2026-12-18). To regenerate it:
+
+```bash
+for os in linux windows darwin; do
+  GOOS=$os go list -tags desktop,production -deps \
+    -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' . ./cmd/gofle
+done | sort -u
+```
+
+Modules that appear in `go.mod` but are not compiled into either program (for
+example `github.com/labstack/echo/v4`, used only by Wails development tooling)
+are not listed.
+
+---
+
+## Go toolchain
+
+### Go standard library and runtime
+- **Link:** https://go.dev/
+- **License:** BSD-3-Clause
+- **Used in:** both programs (compiled in).
 
 ---
 
 ## Direct dependencies (Go)
 
-### github.com/wailsapp/wails/v2
-- **Link:** https://github.com/wailsapp/wails
-- **License:** MIT
-- **Description:** Framework for building cross-platform desktop apps with Go and a web frontend (WebView).
-
-### github.com/charmbracelet/bubbletea
-- **Link:** https://github.com/charmbracelet/bubbletea
-- **License:** MIT
-- **Description:** Terminal UI framework (Elm Architecture) used by the CLI interactive viewer.
-
-### github.com/charmbracelet/bubbles
-- **Link:** https://github.com/charmbracelet/bubbles
-- **License:** MIT
-- **Description:** Reusable TUI components (text input, viewport, etc.) for Bubble Tea.
-
-### github.com/charmbracelet/lipgloss
-- **Link:** https://github.com/charmbracelet/lipgloss
-- **License:** MIT
-- **Description:** Style definitions and layout helpers for terminal output (colors, borders, padding).
-
-### github.com/spf13/cobra
-- **Link:** https://github.com/spf13/cobra
-- **License:** Apache-2.0
-- **Description:** CLI command structure, flags, subcommands, and help generation.
-
-### github.com/jlaffaye/ftp
-- **Link:** https://github.com/jlaffaye/ftp
-- **License:** ISC
-- **Description:** FTP/FTPS client for streaming remote log files.
-
-### golang.org/x/crypto
-- **Link:** https://pkg.go.dev/golang.org/x/crypto
-- **License:** BSD-3-Clause
-- **Description:** Cryptographic primitives; SSH client support for remote logs.
-
-### golang.org/x/term
-- **Link:** https://pkg.go.dev/golang.org/x/term
-- **License:** BSD-3-Clause
-- **Description:** Terminal state (raw mode, size) for the CLI viewer.
-
-### golang.org/x/sync
-- **Link:** https://pkg.go.dev/golang.org/x/sync
-- **License:** BSD-3-Clause
-- **Description:** Extended concurrency primitives (errgroup, singleflight, etc.).
-
-### github.com/mattn/go-runewidth
-- **Link:** https://github.com/mattn/go-runewidth
-- **License:** MIT
-- **Description:** Correct display width of Unicode strings in the terminal (CJK, emoji).
+| Module | Version | License | Used in | Purpose |
+|--------|---------|---------|---------|---------|
+| [github.com/wailsapp/wails/v2](https://github.com/wailsapp/wails) | v2.17.0 | MIT | GoFLE | Desktop shell: Go backend + WebView frontend |
+| [github.com/gorilla/websocket](https://github.com/gorilla/websocket) | v1.5.3 | BSD-2-Clause | GoFLE | WebSocket event stream of the web mode (`-web`) |
+| [github.com/zalando/go-keyring](https://github.com/zalando/go-keyring) | v0.2.9 | MIT | both | Master key for stored credentials in the OS credential store |
+| [github.com/jlaffaye/ftp](https://github.com/jlaffaye/ftp) | v0.2.4 | ISC | both | FTP/FTPS client for remote logs |
+| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | v0.56.0 | BSD-3-Clause | both | SSH client; Argon2id (reads old stored credentials) |
+| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync) | v0.22.0 | BSD-3-Clause | both | `singleflight`, `errgroup` |
+| [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) | v0.45.0 | BSD-3-Clause | gofle | Password prompt without echo, terminal size |
+| [github.com/charmbracelet/bubbletea](https://github.com/charmbracelet/bubbletea) | v1.3.10 | MIT | gofle | Terminal UI framework of the CLI viewer |
+| [github.com/charmbracelet/bubbles](https://github.com/charmbracelet/bubbles) | v1.0.0 | MIT | gofle | TUI components (text input, etc.) |
+| [github.com/charmbracelet/lipgloss](https://github.com/charmbracelet/lipgloss) | v1.1.0 | MIT | gofle | Terminal styling and layout |
+| [github.com/spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | Apache-2.0 | gofle | CLI commands, flags and help |
+| [github.com/mattn/go-runewidth](https://github.com/mattn/go-runewidth) | v0.0.19 | MIT | gofle | Display width of Unicode text |
 
 ---
 
-## Notable transitive dependencies (Go)
+## Transitive dependencies (Go)
 
-### github.com/muesli/termenv
-- **Link:** https://github.com/muesli/termenv
-- **License:** MIT
-- **Description:** Terminal color profile detection and ANSI styling (used via Lip Gloss).
+All platforms unless the "Platforms" column says otherwise.
 
-### github.com/lucasb-eyer/go-colorful
-- **Link:** https://github.com/lucasb-eyer/go-colorful
-- **License:** MIT
-- **Description:** Color space conversions for terminal themes.
+| Module | Version | License | Platforms | Pulled in by |
+|--------|---------|---------|-----------|--------------|
+| [github.com/godbus/dbus/v5](https://github.com/godbus/dbus) | v5.2.2 | BSD-2-Clause | Linux | go-keyring (Secret Service), Wails |
+| [github.com/danieljoos/wincred](https://github.com/danieljoos/wincred) | v1.2.3 | MIT | Windows | go-keyring (Credential Manager) |
+| [github.com/wailsapp/go-webview2](https://github.com/wailsapp/go-webview2) | v1.0.22 | MIT | Windows | Wails |
+| [github.com/go-ole/go-ole](https://github.com/go-ole/go-ole) | v1.3.0 | MIT | Windows | Wails |
+| [git.sr.ht/~jackmordaunt/go-toast/v2](https://git.sr.ht/~jackmordaunt/go-toast) | v2.0.3 | MIT | Windows | Wails (notifications) |
+| [github.com/bep/debounce](https://github.com/bep/debounce) | v1.2.1 | MIT | Windows | Wails |
+| [github.com/google/uuid](https://github.com/google/uuid) | v1.6.0 | BSD-3-Clause | Windows | Wails |
+| [github.com/gabriel-vasile/mimetype](https://github.com/gabriel-vasile/mimetype) | v1.4.16 | MIT | Linux, Windows | Wails |
+| [github.com/leaanthony/go-ansi-parser](https://github.com/leaanthony/go-ansi-parser) | v1.6.1 | MIT | | Wails |
+| [github.com/leaanthony/slicer](https://github.com/leaanthony/slicer) | v1.6.0 | MIT | | Wails |
+| [github.com/leaanthony/u](https://github.com/leaanthony/u) | v1.1.1 | MIT | | Wails |
+| [github.com/samber/lo](https://github.com/samber/lo) | v1.49.1 | MIT | | Wails |
+| [github.com/tkrajina/go-reflector](https://github.com/tkrajina/go-reflector) | v0.5.8 | Apache-2.0 | | Wails |
+| [github.com/pkg/browser](https://github.com/pkg/browser) | v0.0.0-20240102092130 | BSD-2-Clause | | Wails |
+| [github.com/pkg/errors](https://github.com/pkg/errors) | v0.9.1 | BSD-2-Clause | | Wails |
+| [github.com/spf13/pflag](https://github.com/spf13/pflag) | v1.0.9 | BSD-3-Clause | | cobra |
+| [github.com/inconshreveable/mousetrap](https://github.com/inconshreveable/mousetrap) | v1.1.0 | Apache-2.0 | Windows | cobra |
+| [github.com/charmbracelet/colorprofile](https://github.com/charmbracelet/colorprofile) | v0.4.1 | MIT | | Lip Gloss |
+| [github.com/charmbracelet/x/ansi](https://github.com/charmbracelet/x) | v0.11.6 | MIT | | Bubble Tea, Lip Gloss |
+| [github.com/charmbracelet/x/cellbuf](https://github.com/charmbracelet/x) | v0.0.15 | MIT | | Lip Gloss |
+| [github.com/charmbracelet/x/term](https://github.com/charmbracelet/x) | v0.2.2 | MIT | | Bubble Tea |
+| [github.com/muesli/termenv](https://github.com/muesli/termenv) | v0.16.0 | MIT | | Lip Gloss |
+| [github.com/muesli/ansi](https://github.com/muesli/ansi) | v0.0.0-20230316100256 | MIT | | Bubble Tea |
+| [github.com/muesli/cancelreader](https://github.com/muesli/cancelreader) | v0.2.2 | MIT | | Bubble Tea |
+| [github.com/aymanbagabas/go-osc52/v2](https://github.com/aymanbagabas/go-osc52) | v2.0.1 | MIT | | termenv |
+| [github.com/xo/terminfo](https://github.com/xo/terminfo) | v0.0.0-20220910002029 | MIT | | termenv |
+| [github.com/lucasb-eyer/go-colorful](https://github.com/lucasb-eyer/go-colorful) | v1.3.0 | MIT | | Lip Gloss |
+| [github.com/clipperhouse/displaywidth](https://github.com/clipperhouse/displaywidth) | v0.9.0 | MIT | | go-runewidth |
+| [github.com/clipperhouse/stringish](https://github.com/clipperhouse/stringish) | v0.1.1 | MIT | | go-runewidth |
+| [github.com/clipperhouse/uax29/v2](https://github.com/clipperhouse/uax29) | v2.5.0 | MIT | | go-runewidth |
+| [github.com/rivo/uniseg](https://github.com/rivo/uniseg) | v0.4.7 | MIT | | Lip Gloss, go-runewidth |
+| [github.com/mattn/go-isatty](https://github.com/mattn/go-isatty) | v0.0.22 | MIT | | Bubble Tea, termenv |
+| [github.com/mattn/go-localereader](https://github.com/mattn/go-localereader) | v0.0.1 | MIT ¹ | Windows | Bubble Tea |
+| [github.com/erikgeiser/coninput](https://github.com/erikgeiser/coninput) | v0.0.0-20211004153227 | MIT | Windows | Bubble Tea |
+| [github.com/atotto/clipboard](https://github.com/atotto/clipboard) | v0.1.4 | BSD-3-Clause | | Bubbles |
+| [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | v0.47.0 | BSD-3-Clause | | many |
+| [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | v0.41.0 | BSD-3-Clause | | many |
+| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net) | v0.57.0 | BSD-3-Clause | Linux, Windows | Wails |
 
-### github.com/rivo/uniseg
-- **Link:** https://github.com/rivo/uniseg
-- **License:** MIT
-- **Description:** Unicode segmentation (grapheme clusters) for correct text width.
-
-### github.com/atotto/clipboard
-- **Link:** https://github.com/atotto/clipboard
-- **License:** BSD-3-Clause
-- **Description:** Cross-platform clipboard access (TUI components).
-
-### github.com/gorilla/websocket
-- **Link:** https://github.com/gorilla/websocket
-- **License:** BSD-2-Clause
-- **Description:** WebSocket protocol (Wails runtime / dev tooling).
-
-### github.com/labstack/echo/v4
-- **Link:** https://github.com/labstack/echo
-- **License:** MIT
-- **Description:** HTTP server used internally by the Wails asset/dev server stack.
-
-### github.com/google/uuid
-- **Link:** https://github.com/google/uuid
-- **License:** BSD-3-Clause
-- **Description:** UUID generation.
-
-### github.com/samber/lo
-- **Link:** https://github.com/samber/lo
-- **License:** MIT
-- **Description:** Generic helper utilities (slices, maps) used by Wails tooling.
-
-### github.com/pkg/errors
-- **Link:** https://github.com/pkg/errors
-- **License:** BSD-2-Clause
-- **Description:** Error wrapping helpers.
-
-### github.com/pkg/browser
-- **Link:** https://github.com/pkg/browser
-- **License:** BSD-2-Clause
-- **Description:** Open URLs in the system browser.
-
-### golang.org/x/sys, golang.org/x/net, golang.org/x/text
-- **Links:** https://pkg.go.dev/golang.org/x/sys · https://pkg.go.dev/golang.org/x/net · https://pkg.go.dev/golang.org/x/text
-- **License:** BSD-3-Clause
-- **Description:** Low-level OS, networking, and text support used across the stack.
+¹ `go-localereader` ships no LICENSE file; its README states "License: MIT".
 
 ---
 
-## Frontend (build-time / bundled assets)
+## Frontend assets bundled into the app
 
-### Vite
-- **Link:** https://vitejs.dev/
-- **License:** MIT
-- **Description:** Frontend build tool and dev server (TypeScript → production bundle).
+### Fonts
 
-### TypeScript
-- **Link:** https://www.typescriptlang.org/
-- **License:** Apache-2.0
-- **Description:** Typed JavaScript used for the desktop UI source.
+| Font | Files | License |
+|------|-------|---------|
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | `JetBrainsMono-Regular.woff2`, `JetBrainsMono-Cyrillic.woff2` | SIL Open Font License 1.1 |
+| [Fira Code](https://github.com/tonsky/FiraCode) | `FiraCode-Regular.woff2`, `FiraCode-Cyrillic.woff2` | SIL Open Font License 1.1 |
+| [Cascadia Code](https://github.com/microsoft/cascadia-code) | `CascadiaCode-Regular.woff2` | SIL Open Font License 1.1 |
+| [Medeo Mono](https://github.com/DNFDEVS/medeo-font) | `MedeoMonoVariable.woff2`, `MedeoMonoVariable-Italic.woff2` | SIL Open Font License 1.1 |
 
-### JetBrains Mono (font)
-- **Link:** https://www.jetbrains.com/lp/mono/
-- **License:** SIL Open Font License 1.1
-- **Description:** Monospace font bundled for the log viewer.
+Files are in `frontend/src/assets/fonts/` and are embedded in the build.
 
-### Fira Code (font)
-- **Link:** https://github.com/tonsky/FiraCode
-- **License:** SIL Open Font License 1.1
-- **Description:** Monospace font with programming ligatures (optional viewer font).
+### Icons
 
-### Cascadia Code (font)
-- **Link:** https://github.com/microsoft/cascadia-code
-- **License:** SIL Open Font License 1.1
-- **Description:** Monospace font from Microsoft (optional viewer font).
-
-### Medeo Mono (font)
-- **Link:** https://github.com/DNFDEVS/medeo-font
-- **License:** SIL Open Font License 1.1
-- **Description:** Variable monospace font family for code and aligned columns, covering Latin and Cyrillic (optional viewer font).
+| Icons | Where | License |
+|-------|-------|---------|
+| [Feather Icons](https://github.com/feathericons/feather) (Copyright (c) 2013-2023 Cole Bemis) | Inline 24×24 SVG icons in `frontend/index.html` and `frontend/src/*.ts` | MIT |
+| [Font Awesome Free](https://fontawesome.com/license/free) "triangle-exclamation" (Copyright Fonticons, Inc.) | Warning icon next to "Auto-accept host key" in Settings | CC BY 4.0 |
 
 ---
 
-## Notes
+## Build and test tools (not shipped)
 
-- Only **direct** and selected **runtime-relevant** transitive dependencies are listed above.
-- Full module graph: `go mod graph` / `go list -m all`.
-- Frontend production bundle ships compiled JS/CSS; npm packages such as Vite and TypeScript are not required at runtime.
-- Font Awesome (`@fortawesome/fontawesome-free`) appears only as a optional/dev dependency; the UI uses inline SVG icons.
+Used to build or test the frontend; none of their code is in the programs.
+
+| Package | License |
+|---------|---------|
+| [Vite](https://vitejs.dev/) | MIT |
+| [TypeScript](https://www.typescriptlang.org/) | Apache-2.0 |
+| [Vitest](https://vitest.dev/) | MIT |
+| [jsdom](https://github.com/jsdom/jsdom) | MIT |
+| [@fortawesome/fontawesome-free](https://fontawesome.com/) (devDependency; the UI does not load it) | Font Awesome Free License (icons CC BY 4.0, fonts OFL 1.1, code MIT) |
+
+---
+
+## License texts
+
+The full license texts are in [`third_party/licenses/`](third_party/licenses/):
+`go/<module path>/` for every Go module above and `go/go.dev/` for Go itself
+(generated by `scripts/collect-licenses.sh`), `assets/fonts/` for the OFL texts
+of the fonts, `assets/icons/` for the icons.
+
+They ship with every release: inside each CLI archive, and as
+`gofle-third-party-licenses.zip` next to the GUI binaries. `scripts/release.sh`
+refuses to release when `third_party/licenses/go` is out of date
+(`scripts/collect-licenses.sh --check`).

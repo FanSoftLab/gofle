@@ -24,7 +24,7 @@ Standardized process for contributing changes to GoFLE.
 
 ```bash
 # Fork on GitHub, then clone your fork
-git clone https://github.com/YOUR_USERNAME/GoFLE.git
+git clone https://github.com/YOUR_USERNAME/gofle.git
 cd GoFLE
 
 # Add upstream

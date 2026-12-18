@@ -7,8 +7,6 @@
 package config
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -29,11 +27,12 @@ import (
 )
 
 // SSHConfigSummary is a lightweight, serializable summary of a remote (SSH or
-// FTP) connection embedded into recent-file entries so they can be re-opened
-// directly. The password (and key material) is stored in plaintext here on
-// purpose: this is a local desktop application and re-opening from history
-// requires the credentials. The value originates from an AES-GCM encrypted
-// field in the SSH history store and is only decrypted for the local user.
+// FTP) connection embedded into recent-file entries and saved tabs so they can
+// be re-opened directly. On disk, Username, Password and KeyPassphrase are
+// AES-GCM encrypted (encryptSSHSecrets); in memory the config layer keeps the
+// ciphertext and decrypts on read. The App layer never sends Password or
+// KeyPassphrase to the frontend: it blanks them and sets HasPassword /
+// HasKeyPassphrase instead, and fills them back in server-side on connect.
 //
 // Protocol selects the remote backend ("ssh" or "ftp"). It is omitted from JSON
 // when empty, and an empty value MUST be treated as "ssh" by consumers so that
@@ -52,6 +51,11 @@ type SSHConfigSummary struct {
 	// TLSMode applies to ftp only: "" (plain), "explicit" or "implicit".
 	// Ignored for ssh.
 	TLSMode string `json:"tls_mode,omitempty"`
+	// HasPassword / HasKeyPassphrase tell the frontend that a secret is
+	// stored server-side although Password / KeyPassphrase are blank in the
+	// response. Never persisted with a meaning: encryptSSHSecrets clears them.
+	HasPassword      bool `json:"has_password,omitempty"`
+	HasKeyPassphrase bool `json:"has_key_passphrase,omitempty"`
 }
 
 // RecentFileItem represents a single entry in the "recently opened" list.
@@ -111,9 +115,23 @@ type SavedSession struct {
 // the RecentFiles slice / SavedSession; the package methods lock internally for
 // writes.
 type AppConfig struct {
-	configDir  string
-	SecretKey  string
-	SecretSalt string // hex-encoded salt for Argon2id key derivation
+	configDir string
+	// SecretKey is the master key for stored credentials ("" = unavailable
+	// this run, see initSecretKey). It lives in the OS credential store when
+	// one is available, else in secret.key.
+	SecretKey string
+	// SecretSalt only feeds the legacy (pre-"v2:") Argon2id derivation. It
+	// was never loaded from secret.key, so legacy ciphertext on disk was made
+	// with an empty salt; production code must leave it empty.
+	SecretSalt string
+	// keyStore is the OS credential store (nil = file-only).
+	keyStore keyStore
+	// altSecretKey holds secret.key's key while it disagrees with the OS
+	// store's; resolveKeyConflict settles it after the data loads.
+	altSecretKey string
+	// DisablePasswordSaving (settings "remember_passwords": false) keeps
+	// passwords and key passphrases out of recent.json and the saved session.
+	DisablePasswordSaving bool `json:"-"`
 
 	Theme             string `json:"theme"`
 	Language          string `json:"language"`
@@ -159,6 +177,9 @@ type AppConfig struct {
 	MaxRecentFiles int `json:"max_recent_files"`
 	// ConfirmCloseTab asks before closing a tab that is SSH/FTP or has an active stream.
 	ConfirmCloseTab bool `json:"confirm_close_tab"`
+	// CLIMouse enables mouse capture in the CLI viewer (key M toggles it).
+	// While captured, terminal text selection needs Shift in most terminals.
+	CLIMouse bool `json:"cli_mouse"`
 	// StartupBehavior: "session" (restore tabs) | "empty" | "open_dialog".
 	StartupBehavior string `json:"startup_behavior"`
 	// Remote connection preferences (desktop GUI).
@@ -231,10 +252,12 @@ type settingsFile struct {
 	HlExclude             *bool  `json:"hl_exclude"`
 	MaxRecentFiles        int    `json:"max_recent_files"`
 	ConfirmCloseTab       *bool  `json:"confirm_close_tab"`
+	CLIMouse              *bool  `json:"cli_mouse"`
 	StartupBehavior       string `json:"startup_behavior"`
 	SSHConnectTimeoutSec  int    `json:"ssh_connect_timeout_sec"`
 	RemoteStallTimeoutSec int    `json:"remote_stall_timeout_sec"`
 	AutoAcceptHostKey     *bool  `json:"auto_accept_host_key"`
+	RememberPasswords     *bool  `json:"remember_passwords,omitempty"`
 	ConnMaxAttempts       int    `json:"conn_max_attempts"`
 	ConnAttemptWindowMin  int    `json:"conn_attempt_window_min"`
 	ConnLockoutMin        int    `json:"conn_lockout_min"`
@@ -334,9 +357,13 @@ func LoadConfig() (*AppConfig, error) {
 	if err := os.MkdirAll(appDir, 0o700); err != nil {
 		return nil, fmt.Errorf("failed to create config dir: %w", err)
 	}
+	// MkdirAll leaves an existing directory's mode alone; tighten it and the
+	// files inside in case an older build or the user left them readable.
+	tightenConfigPermissions(appDir)
 
 	cfg := &AppConfig{
 		configDir:             appDir,
+		keyStore:              defaultKeyStore(),
 		Theme:                 "system",
 		Language:              "system",
 		SaveTabsExit:          true,
@@ -368,6 +395,7 @@ func LoadConfig() (*AppConfig, error) {
 		DefaultSearchCombine:  "or",
 		MaxRecentFiles:        20,
 		ConfirmCloseTab:       true,
+		CLIMouse:              true,
 		StartupBehavior:       "session",
 		SSHConnectTimeoutSec:  10,
 		RemoteStallTimeoutSec: 60,
@@ -388,7 +416,7 @@ func LoadConfig() (*AppConfig, error) {
 	// requires the key. (Previously the key was created after the loads, so a
 	// one-time legacy migration encrypted credentials under an empty-key-derived
 	// AES key — silently corrupting them for every later decrypt.)
-	if err := cfg.loadOrCreateSecretKey(); err != nil {
+	if err := cfg.initSecretKey(); err != nil {
 		return nil, fmt.Errorf("failed to initialize secret key: %w", err)
 	}
 
@@ -396,6 +424,8 @@ func LoadConfig() (*AppConfig, error) {
 	cfg.loadRecent()
 	cfg.loadSavedSession()
 	cfg.loadHistory()
+	cfg.resolveKeyConflict()
+	cfg.migrateLegacySecrets()
 
 	return cfg, nil
 }
@@ -501,6 +531,9 @@ func (c *AppConfig) loadSettings() {
 	if sf.MaxRecentFiles > 0 {
 		c.MaxRecentFiles = sf.MaxRecentFiles
 	}
+	if sf.CLIMouse != nil {
+		c.CLIMouse = *sf.CLIMouse
+	}
 	if sf.ConfirmCloseTab != nil {
 		c.ConfirmCloseTab = *sf.ConfirmCloseTab
 	}
@@ -515,6 +548,9 @@ func (c *AppConfig) loadSettings() {
 	}
 	if sf.AutoAcceptHostKey != nil {
 		c.AutoAcceptHostKey = *sf.AutoAcceptHostKey
+	}
+	if sf.RememberPasswords != nil {
+		c.DisablePasswordSaving = !*sf.RememberPasswords
 	}
 	if sf.ConnMaxAttempts > 0 {
 		c.ConnMaxAttempts = sf.ConnMaxAttempts
@@ -551,7 +587,9 @@ func (c *AppConfig) persistSettings() error {
 	defRegex := c.DefaultSearchRegex
 	defInvert := c.DefaultSearchInvert
 	confirmClose := c.ConfirmCloseTab
+	cliMouse := c.CLIMouse
 	autoHost := c.AutoAcceptHostKey
+	rememberPw := !c.DisablePasswordSaving
 	sf := settingsFile{
 		Theme:                 c.Theme,
 		Language:              c.Language,
@@ -572,10 +610,12 @@ func (c *AppConfig) persistSettings() error {
 		DefaultSearchInvert:   &defInvert,
 		MaxRecentFiles:        c.MaxRecentFiles,
 		ConfirmCloseTab:       &confirmClose,
+		CLIMouse:              &cliMouse,
 		StartupBehavior:       c.StartupBehavior,
 		SSHConnectTimeoutSec:  c.SSHConnectTimeoutSec,
 		RemoteStallTimeoutSec: c.RemoteStallTimeoutSec,
 		AutoAcceptHostKey:     &autoHost,
+		RememberPasswords:     &rememberPw,
 		ConnMaxAttempts:       c.ConnMaxAttempts,
 		ConnAttemptWindowMin:  c.ConnAttemptWindowMin,
 		ConnLockoutMin:        c.ConnLockoutMin,
@@ -604,7 +644,7 @@ func (c *AppConfig) persistSettings() error {
 		return fmt.Errorf("%s: %w", settingsFileNm, err)
 	}
 	// security: settings.json holds the AES secret key — 0600, not 0644.
-	if err := os.WriteFile(filepath.Join(c.configDir, settingsFileNm), data, 0o600); err != nil {
+	if err := writePrivateFile(filepath.Join(c.configDir, settingsFileNm), data); err != nil {
 		return fmt.Errorf("%s: %w", settingsFileNm, err)
 	}
 
@@ -639,7 +679,7 @@ func (c *AppConfig) persistRecent() error {
 		return fmt.Errorf("%s: %w", recentFile, err)
 	}
 	// security: recent.json holds encrypted SSH credentials — 0600, not 0644.
-	if err := os.WriteFile(filepath.Join(c.configDir, recentFile), data, 0o600); err != nil {
+	if err := writePrivateFile(filepath.Join(c.configDir, recentFile), data); err != nil {
 		return fmt.Errorf("%s: %w", recentFile, err)
 	}
 
@@ -679,7 +719,7 @@ func (c *AppConfig) persistHistory() error {
 	path := filepath.Join(c.configDir, historyFile)
 
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writePrivateFile(tmp, data); err != nil {
 		return fmt.Errorf("%s: %w", historyFile, err)
 	}
 
@@ -902,6 +942,7 @@ func (c *AppConfig) encryptSSHSecrets(s *SSHConfigSummary) *SSHConfigSummary { /
 	}
 
 	cp := *s
+	cp.HasPassword, cp.HasKeyPassphrase = false, false
 	if enc, err := c.EncryptSecret(s.Username); err == nil {
 		cp.Username = enc
 	} else {
@@ -979,7 +1020,7 @@ func (c *AppConfig) AddRecentFile(path string, size int64, isSSH bool, ssh *SSHC
 	// keep the real credentials.
 	var sshEnc *SSHConfigSummary
 	if ssh != nil {
-		sshEnc = c.encryptSSHSecrets(ssh)
+		sshEnc = c.sealSSHSecrets(ssh, prevSummary)
 	} else if isSSH && prevSummary != nil {
 		// A re-open recorded without credentials (e.g. the CLI resolving an
 		// ssh:// URL) must not wipe the stored summary — otherwise the next
@@ -1211,7 +1252,7 @@ func (c *AppConfig) persistSavedSession() error {
 	}
 
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writePrivateFile(tmp, data); err != nil {
 		return fmt.Errorf("%s: %w", savedSessionFile, err)
 	}
 
@@ -1278,13 +1319,21 @@ func (c *AppConfig) SaveSession(s SavedSession) error {
 		return nil
 	}
 
+	prev := map[string]*SSHConfigSummary{}
+	if c.SavedSession != nil {
+		for _, t := range c.SavedSession.Tabs {
+			prev[t.ID] = t.SSH
+		}
+	}
+
 	cp := s
 	cp.TopLevel = append([]SavedTopEntry(nil), s.TopLevel...)
 	cp.Tabs = append([]SavedTabItem(nil), s.Tabs...)
 	// security: persist SSH credentials (incl. key passphrase) encrypted at
-	// rest; they are decrypted again on read by GetSavedSession.
+	// rest; they are decrypted again on read by GetSavedSession. A blank
+	// secret keeps the tab's previously stored one (sealSSHSecrets).
 	for i := range cp.Tabs {
-		cp.Tabs[i].SSH = c.encryptSSHSecrets(cp.Tabs[i].SSH)
+		cp.Tabs[i].SSH = c.sealSSHSecrets(cp.Tabs[i].SSH, prev[cp.Tabs[i].ID])
 	}
 
 	cp.Groups = make([]SavedGroupItem, 0, len(s.Groups))
@@ -1337,12 +1386,12 @@ func (c *AppConfig) loadOrCreateSecretKey() error {
 	// Try to parse as new JSON format first
 	if len(data) > 0 {
 		var skd secretKeyData
-		if json.Unmarshal(data, &skd) == nil && skd.Key != "" && skd.Salt != "" {
+		if json.Unmarshal(data, &skd) == nil && skd.Key != "" {
 			c.SecretKey = skd.Key
 			return nil
 		}
 		// Fall back to legacy format (raw hex key)
-		if k := strings.TrimSpace(string(data)); k != "" {
+		if k := parseSecretKeyData(data); k != "" {
 			c.SecretKey = k
 			// Migrate to new format with a generated salt
 			salt := make([]byte, 16)
@@ -1352,7 +1401,7 @@ func (c *AppConfig) loadOrCreateSecretKey() error {
 					Salt: hex.EncodeToString(salt),
 				}
 				if b, err := json.Marshal(skd); err == nil {
-					_ = os.WriteFile(path, b, 0o600)
+					_ = writePrivateFile(path, b)
 				}
 			}
 			return nil
@@ -1374,11 +1423,11 @@ func (c *AppConfig) loadOrCreateSecretKey() error {
 				Salt: hex.EncodeToString(salt),
 			}
 			if b, err := json.Marshal(skd); err == nil {
-				_ = os.WriteFile(path, b, 0o600)
+				_ = writePrivateFile(path, b)
 			}
 		} else {
 			// Fallback to legacy format
-			if werr := os.WriteFile(path, []byte(k), 0o600); werr != nil {
+			if werr := writePrivateFile(path, []byte(k)); werr != nil {
 				slog.Warn("failed to persist migrated secret key", "err", werr)
 			}
 		}
@@ -1401,12 +1450,12 @@ func (c *AppConfig) loadOrCreateSecretKey() error {
 			Salt: hex.EncodeToString(salt),
 		}
 		if b, err := json.Marshal(skd); err == nil {
-			return os.WriteFile(path, b, 0o600)
+			return writePrivateFile(path, b)
 		}
 	}
 
 	// Fallback to legacy format if JSON marshaling fails
-	return os.WriteFile(path, []byte(c.SecretKey), 0o600)
+	return writePrivateFile(path, []byte(c.SecretKey))
 }
 
 // readLegacySecretKey reads the secret_key field from settings.json (the
@@ -1450,8 +1499,8 @@ var cachedAESKey struct {
 	cachedSalt string   // salt for quick comparison
 }
 
-// getOrCreateAESKey returns the derived AES key for the given secretKey and salt.
-// The key is derived using Argon2id(secretKey, salt). The raw secret key and salt
+// getOrCreateAESKey returns the legacy (pre-"v2:") AES key, Argon2id(secretKey,
+// salt), used only to decrypt old values; salt is empty in practice. The raw secret key and salt
 // strings are kept for a cheap inequality check, so a cache hit performs no
 // hashing at all.
 func getOrCreateAESKey(secretKey, salt string) [32]byte {
@@ -1473,77 +1522,46 @@ func getOrCreateAESKey(secretKey, salt string) [32]byte {
 	return cachedAESKey.key
 }
 
-// EncryptSecret encrypts plainText with AES-GCM using a key derived from
-// the config's secretKey and secretSalt (Argon2id). The output is hex-encoded
-// and includes a unique random nonce.
-// NOTE: AES-GCM only. CFB (or any other non-authenticated mode) must never be
-// used for password material.
+// EncryptSecret encrypts plainText as a "v2:" AES-256-GCM value (see
+// secrets.go) with a fresh random nonce. It fails when the master key is not
+// available this run. AES-GCM only: an unauthenticated mode must never be used
+// for password material.
 func (c *AppConfig) EncryptSecret(plainText string) (string, error) {
 	if plainText == "" {
 		return "", nil
 	}
 
-	key := getOrCreateAESKey(c.SecretKey, c.SecretSalt)
-
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return "", fmt.Errorf("encrypt: failed to create cipher: %w", err)
+	if c.SecretKey == "" {
+		return "", errNoSecretKey
 	}
 
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("encrypt: failed to initialize GCM: %w", err)
-	}
-
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("encrypt: failed to generate nonce: %w", err)
-	}
-
-	ciphertext := gcm.Seal(nonce, nonce, []byte(plainText), nil)
-
-	return hex.EncodeToString(ciphertext), nil
+	return encryptV2(c.SecretKey, plainText)
 }
 
-// DecryptSecret reverses EncryptSecret. It returns an error (never panics) on
-// tampered or otherwise invalid input.
+// DecryptSecret reverses EncryptSecret and also reads legacy (Argon2id)
+// values. It returns an error (never panics) on tampered or otherwise invalid
+// input, or when the master key is not available.
 func (c *AppConfig) DecryptSecret(encryptedHex string) (string, error) {
 	if encryptedHex == "" {
 		return "", nil
 	}
 
-	data, err := hex.DecodeString(encryptedHex)
-	if err != nil {
-		return "", fmt.Errorf("decrypt: failed to decode hex: %w", err)
+	if c.SecretKey == "" {
+		return "", errNoSecretKey
+	}
+
+	if rest, ok := strings.CutPrefix(encryptedHex, secretV2Prefix); ok {
+		key, err := v2AESKey(c.SecretKey)
+		if err != nil {
+			return "", fmt.Errorf("decrypt: %w", err)
+		}
+
+		return decryptWithKey(key, rest)
 	}
 
 	key := getOrCreateAESKey(c.SecretKey, c.SecretSalt)
 
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return "", fmt.Errorf("decrypt: failed to create cipher: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("decrypt: failed to initialize GCM: %w", err)
-	}
-
-	nonceSize := gcm.NonceSize()
-	if len(data) < nonceSize {
-		return "", errors.New("decrypt: ciphertext too short")
-	}
-
-	nonce, ciphertextBytes := data[:nonceSize], data[nonceSize:]
-
-	plaintext, err := gcm.Open(nil, nonce, ciphertextBytes, nil)
-	if err != nil {
-		// GCM.Open is authenticated decryption: a failure here means the
-		// ciphertext was tampered with or the key does not match.
-		return "", fmt.Errorf("decrypt: failed to authenticate ciphertext: %w", err)
-	}
-
-	return string(plaintext), nil
+	return decryptWithKey(key[:], encryptedHex)
 }
 
 // SearchPreset is a named snapshot of search + advanced filters, shared by the
@@ -1638,7 +1656,7 @@ func (c *AppConfig) persistSearchPresets(presets []SearchPreset) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", searchPresetsFile, err)
 	}
-	if err := os.WriteFile(filepath.Join(c.configDir, searchPresetsFile), data, 0o600); err != nil {
+	if err := writePrivateFile(filepath.Join(c.configDir, searchPresetsFile), data); err != nil {
 		return fmt.Errorf("%s: %w", searchPresetsFile, err)
 	}
 	return nil

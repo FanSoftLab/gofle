@@ -63,7 +63,7 @@ func runRecentList(cmd *cobra.Command, _ []string) error {
 	}
 	// Interactive picker (up/down to choose, enter to open, b to browse the
 	// same remote server), identical in feel to the in-viewer "open recent" key.
-	pick, err := tui.RunRecentPicker(items)
+	pick, err := tui.RunRecentPicker(items, cfg.CLIMouse)
 	if err != nil {
 		return err
 	}

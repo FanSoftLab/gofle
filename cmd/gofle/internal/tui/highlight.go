@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"unicode"
@@ -25,6 +26,18 @@ type hlSpan struct {
 // paintSearchTerms colors substrings matching primary / AND / nearby / exclude
 // patterns inside seg. When no patterns are active, returns seg unchanged.
 // Overlaps are resolved by priority: primary < AND < nearby < exclude.
+// highlightKey joins every input of paintSearchTerms, for the view memo key.
+func (m model) highlightKey() string {
+	opts := m.effectiveSearchOptions()
+	var b strings.Builder
+	fmt.Fprintf(&b, "%q\x00%q\x00%v\x00%v\x00%q\x00%v\x00%q", opts.Query, opts.SecondaryQuery,
+		opts.IsRegex, opts.CaseSensitive, m.advNearbyQuery, m.advExcludeRegex, m.advExclude)
+	if m.cfg != nil {
+		fmt.Fprintf(&b, "\x00%v%v%v%v", m.cfg.HlPrimary, m.cfg.HlSecondary, m.cfg.HlNearby, m.cfg.HlExclude)
+	}
+	return b.String()
+}
+
 func (m model) paintSearchTerms(seg string) string {
 	if seg == "" {
 		return seg

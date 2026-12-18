@@ -19,14 +19,18 @@ function escapeHtml(s: string): string {
 }
 
 function highlightQuery(text: string, q: string): string {
-  const esc = escapeHtml(text);
-  if (!q) return esc;
-  try {
-    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    return esc.replace(re, (m) => `<mark class="help-mark">${m}</mark>`);
-  } catch {
-    return esc;
+  if (!q) return escapeHtml(text);
+  // Match on the raw text and escape each piece: matching the escaped HTML
+  // let a query like "amp" or "lt" split an entity (&amp; -> &<mark>amp</mark>;).
+  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const at = m.index ?? 0;
+    out += escapeHtml(text.slice(last, at)) + `<mark class="help-mark">${escapeHtml(m[0])}</mark>`;
+    last = at + m[0].length;
   }
+  return out + escapeHtml(text.slice(last));
 }
 
 async function resolveAppVersion(): Promise<string> {
@@ -41,6 +45,19 @@ async function resolveAppVersion(): Promise<string> {
     /* offline / no binding */
   }
   return '2.0.0';
+}
+
+// LICENSES_URL is the full third-party license list in the project repository.
+const LICENSES_URL = 'https://github.com/FanSoftLab/gofle/blob/main/LICENSES.md';
+
+function openExternal(url: string): void {
+  if (!/^https:\/\//i.test(url)) return;
+  const rt = (window as any).runtime;
+  if (typeof rt?.BrowserOpenURL === 'function') {
+    rt.BrowserOpenURL(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 export class HelpModal {
@@ -62,6 +79,15 @@ export class HelpModal {
     document.getElementById('btn-close-help')?.addEventListener('click', () => this.close());
     this.modal.addEventListener('click', (e) => {
       if (e.target === this.modal) this.close();
+    });
+    // Links must never load inside the app window: a page there could reach
+    // the backend bindings. Open them in the system browser (desktop) or a new
+    // tab (web mode); anything that is not https is ignored.
+    this.panelsEl.addEventListener('click', (e) => {
+      const a = (e.target as HTMLElement | null)?.closest('a[href]');
+      if (!a) return;
+      e.preventDefault();
+      openExternal(a.getAttribute('href') || '');
     });
     this.searchInput?.addEventListener('input', () => {
       this.query = (this.searchInput.value || '').trim();
@@ -163,16 +189,19 @@ export class HelpModal {
         e.url.toLowerCase().includes(ql)
       );
     });
-    const note = lang === 'uk'
-      ? 'Повний опис — у файлі LICENSES.md у корені проєкту.'
-      : 'Full descriptions are in LICENSES.md at the project root.';
+    const [noteBefore, noteAfter] = lang === 'uk'
+      ? ['Сторонні компоненти, що входять у GoFLE. Повний перелік, разом із транзитивними залежностями Go, — у файлі ', ' у репозиторії проєкту; тексти ліцензій — у теці third_party/licenses в архівах релізу.']
+      : ['Third-party components included in GoFLE. The full list, with the transitive Go dependencies, is in ', ' in the project repository; the license texts are in third_party/licenses in the release archives.'];
+    const noteHtml = highlightQuery(noteBefore, q)
+      + `<a href="${escapeHtml(LICENSES_URL)}" target="_blank" rel="noopener noreferrer">${highlightQuery('LICENSES.md', q)}</a>`
+      + highlightQuery(noteAfter, q);
     const colName = lang === 'uk' ? 'Назва' : 'Name';
     const colLink = lang === 'uk' ? 'Посилання' : 'Link';
     const colLic = lang === 'uk' ? 'Ліцензія' : 'License';
     return `
       <div class="help-panel active">
         <h4 class="help-section-title">${highlightQuery(lang === 'uk' ? 'Ліцензії' : 'Licenses', q)}</h4>
-        <p class="help-licenses-note">${highlightQuery(note, q)}</p>
+        <p class="help-licenses-note">${noteHtml}</p>
         <table class="help-licenses-table">
           <thead>
             <tr>

@@ -331,13 +331,13 @@ describe('VirtualScroller', () => {
     sc.continuePendingJump();
     expect(sc.pendingJump).toBe(null);
 
-    // A user-driven scroll event drops the anchor and any pending jump.
+    // A user-driven scroll event drops any pending jump and replaces the
+    // jump anchor with the scrollbar position (proportional map).
     sc.pendingAnchor = { index: 100, fraction: 0 };
     sc.pendingJump = { index: 199, passes: 5 };
-    sc.suppressScrollEvent = false; // Ensure onScroll processes the event
     viewport.scrollTop = 500;
     sc.onScroll();
-    expect(sc.pendingAnchor).toBe(null);
+    expect(sc.pendingAnchor).toEqual(expect.objectContaining({ index: 25 }));
     expect(sc.pendingJump).toBe(null);
   });
 
@@ -719,14 +719,12 @@ describe('scroll map consistency with wordWrap', () => {
     expect(sc.pendingAnchor).not.toBe(null);
     expect(sc.pendingJump).not.toBe(null);
 
-    // Simulate user scroll (onScroll) - must reset suppressScrollEvent first
-    // because scrollToIndex sets it to true during applyPendingScroll
-    sc.suppressScrollEvent = false;
+    // Simulate a user scroll (scrollbar drag).
     viewport.scrollTop = 500;
     sc.onScroll();
 
-    // Pending anchor and jump should be cleared
-    expect(sc.pendingAnchor).toBe(null);
+    // The jump is dropped; the anchor follows the scrollbar position.
+    expect(sc.pendingAnchor).toEqual(expect.objectContaining({ index: 25 }));
     expect(sc.pendingJump).toBe(null);
 
     // Next scrollToIndex should work normally
@@ -737,5 +735,596 @@ describe('scroll map consistency with wordWrap', () => {
     const anchor = scroller.getViewAnchor();
     expect(anchor.index).toBeGreaterThanOrEqual(40);
     expect(anchor.index).toBeLessThanOrEqual(60);
+  });
+});
+
+// Flicker regression: a render must never empty the viewport while the data
+// for the new window is loading, and a scroll during a fetch must not discard
+// the fetched lines.
+describe('render keeps a complete frame during fetches', () => {
+  let doc: ReturnType<typeof createMockDocument>;
+  let viewport: ReturnType<typeof createMockViewport>;
+
+  beforeEach(() => {
+    doc = createMockDocument();
+    viewport = doc.getElementById('viewport');
+    (globalThis as any).document = doc;
+    mockWindow();
+  });
+
+  type Pending = { start: number; count: number; resolve: () => void };
+
+  /** Fetcher whose replies the test releases one by one. */
+  function makeManualFetcher() {
+    const pending: Pending[] = [];
+    let calls = 0;
+    const cb: FetchLinesCallback = (start, count) => {
+      calls++;
+      return new Promise<LogLineData[]>((res) => {
+        pending.push({
+          start,
+          count,
+          resolve: () => {
+            const lines: LogLineData[] = [];
+            for (let i = 0; i < count; i++) lines.push({ index: start + i, content: `line ${start + i}` });
+            res(lines);
+          },
+        });
+      });
+    };
+    return { cb, pending, calls: () => calls };
+  }
+
+  function flushTicks(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  async function releaseAll(f: ReturnType<typeof makeManualFetcher>) {
+    for (let n = 0; n < 20 && f.pending.length > 0; n++) {
+      f.pending.shift()!.resolve();
+      await flushTicks();
+    }
+  }
+
+  function userScrollTo(scroller: VirtualScroller, px: number) {
+    const sc = scroller as any;
+    viewport.scrollTop = px;
+    sc.onScroll();
+  }
+
+  it('keeps the old rows mounted until the new window is loaded', async () => {
+    const f = makeManualFetcher();
+    const scroller = new VirtualScroller('viewport', f.cb);
+    scroller.setTotalLines(100_000, 'tab');
+    await releaseAll(f);
+    const sc = scroller as any;
+    expect(sc.renderedNodes.has(0)).toBe(true);
+
+    // Far jump (scrollbar drag): the whole window changes.
+    userScrollTo(scroller, 500_000);
+    expect(f.pending.length).toBe(1);
+    // Fetch in flight: the previous frame is still mounted.
+    expect(sc.renderedNodes.has(0)).toBe(true);
+
+    await releaseAll(f);
+    expect(sc.renderedNodes.has(0)).toBe(false);
+    const first = scroller.getViewAnchor().index;
+    expect(sc.renderedNodes.has(first)).toBe(true);
+  });
+
+  it('a scroll during a fetch does not discard the fetched lines', async () => {
+    const f = makeManualFetcher();
+    const scroller = new VirtualScroller('viewport', f.cb);
+    scroller.setTotalLines(100_000, 'tab');
+    await releaseAll(f);
+
+    userScrollTo(scroller, 400_000);
+    // A second scroll while the first fetch is in flight.
+    userScrollTo(scroller, 400_020);
+    expect(f.pending.length).toBe(1);
+
+    f.pending.shift()!.resolve();
+    await flushTicks();
+    // The lines of the first fetch cover the window of the second scroll:
+    // the frame is built without a further fetch.
+    expect(f.pending.length).toBe(0);
+    const sc = scroller as any;
+    const first = scroller.getViewAnchor().index;
+    expect(sc.renderedNodes.has(first)).toBe(true);
+  });
+
+  it('a forced rebuild (resize / wrap toggle) does not refetch mounted rows', async () => {
+    const f = makeManualFetcher();
+    const scroller = new VirtualScroller('viewport', f.cb);
+    scroller.setTotalLines(1000, 'tab');
+    await releaseAll(f);
+    const before = f.calls();
+
+    scroller.setWordWrap(true);
+    scroller.setWordWrap(false);
+    (scroller as any).onResize();
+
+    expect(f.calls()).toBe(before);
+    expect((scroller as any).renderedNodes.has(0)).toBe(true);
+  });
+
+  it('a tab switch drops the line cache of the previous document', async () => {
+    const f = makeManualFetcher();
+    const scroller = new VirtualScroller('viewport', f.cb);
+    scroller.setTotalLines(1000, 'tab-a');
+    await releaseAll(f);
+    const before = f.calls();
+
+    scroller.setTotalLines(1000, 'tab-b');
+    expect(f.calls()).toBe(before + 1);
+    await releaseAll(f);
+    expect((scroller as any).renderedNodes.has(0)).toBe(true);
+  });
+
+  it('a short reply does not cause a fetch loop', async () => {
+    let calls = 0;
+    const scroller = new VirtualScroller('viewport', async (start, count) => {
+      calls++;
+      const lines: LogLineData[] = [];
+      for (let i = 0; i < Math.min(count, 3); i++) lines.push({ index: start + i, content: 'x' });
+      return lines;
+    });
+    scroller.setTotalLines(1000, 'tab');
+    for (let i = 0; i < 10; i++) await flushTicks();
+    expect(calls).toBe(1);
+  });
+});
+
+// Word-wrap jump / restore regressions. A real browser dispatches the 'scroll'
+// event for a programmatic scrollTop write in the next frame (after microtasks),
+// and a row's own height includes its min-height (the current estimate).
+describe('word-wrap jump and restore with browser-like scroll events', () => {
+  let doc: ReturnType<typeof createMockDocument>;
+  let viewport: ReturnType<typeof createMockViewport>;
+
+  beforeEach(() => {
+    doc = createMockDocument();
+    viewport = doc.getElementById('viewport');
+    (globalThis as any).document = doc;
+    mockWindow();
+  });
+
+  function flushTicks(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function makeLineFetcher(content: (i: number) => string = (i) => `line ${i}`): FetchLinesCallback {
+    return async (start, count) => {
+      const lines: LogLineData[] = [];
+      for (let i = 0; i < count; i++) lines.push({ index: start + i, content: content(start + i) });
+      return lines;
+    };
+  }
+
+  /** The scroll event the browser fires for the last scrollTop write. */
+  async function browserScrollEvent(scroller: VirtualScroller) {
+    await Promise.resolve();
+    (scroller as any).onScroll();
+  }
+
+  it('the async scroll event of a jump does not cancel the jump', async () => {
+    const scroller = new VirtualScroller('viewport', makeLineFetcher());
+    scroller.setWordWrap(true);
+    scroller.setTotalLines(5000, 'tab');
+    await flushTicks();
+
+    scroller.scrollToIndex(3000);
+    const sc = scroller as any;
+    expect(sc.pendingJump).not.toBe(null);
+    await browserScrollEvent(scroller);
+    expect(sc.pendingAnchor).not.toBe(null);
+    expect(sc.pendingJump).not.toBe(null);
+
+    await flushTicks();
+    await flushTicks();
+    expect(sc.renderedNodes.has(3000)).toBe(true);
+    expect(sc.pendingJump).toBe(null);
+  });
+
+  it('the async scroll event of a restore keeps the anchor', async () => {
+    const scroller = new VirtualScroller('viewport', makeLineFetcher());
+    scroller.setWordWrap(true);
+    scroller.setViewAnchor(1234, 0.5);
+    scroller.setTotalLines(5000, 'tab');
+    await browserScrollEvent(scroller);
+    await flushTicks();
+    const a = scroller.getViewAnchor();
+    expect(a.index).toBe(1234);
+    expect(a.fraction).toBeCloseTo(0.5);
+  });
+
+  it('a horizontal-only scroll keeps the anchor', async () => {
+    const scroller = new VirtualScroller('viewport', makeLineFetcher());
+    scroller.setTotalLines(5000, 'tab');
+    await flushTicks();
+    scroller.setViewAnchor(2000, 0);
+    await browserScrollEvent(scroller);
+    viewport.scrollLeft = 300;
+    (scroller as any).onScroll();
+    expect((scroller as any).pendingAnchor).not.toBe(null);
+    expect(scroller.getViewAnchor().index).toBe(2000);
+  });
+
+  it('a jump reports its position so a tab switch restores the target', async () => {
+    const scroller = new VirtualScroller('viewport', makeLineFetcher());
+    const reported: { index: number; fraction: number }[] = [];
+    scroller.setOnScrollPosition((a) => reported.push(a));
+    scroller.setTotalLines(5000, 'tab');
+    await flushTicks();
+    scroller.scrollToIndex(4000);
+    await browserScrollEvent(scroller);
+    expect(reported.length).toBeGreaterThan(0);
+    const last = reported[reported.length - 1];
+    expect(last.index).toBeGreaterThan(3980);
+    expect(last.index).toBeLessThanOrEqual(4000);
+  });
+
+  it('measured wrap heights can shrink below an overestimate', async () => {
+    // Row height = max(min-height, text height), like a real flex row.
+    const baseCreate = (doc as any).createElement.getMockImplementation();
+    (doc as any).createElement.mockImplementation((tag: string) => {
+      const el = baseCreate(tag);
+      Object.defineProperty(el, 'scrollHeight', {
+        get: () => Math.max(20, parseInt(el.style.minHeight || '0', 10) || 0),
+      });
+      return el;
+    });
+    // Long text: the char-count estimate gives several lines; the mock text
+    // element is one line (offsetHeight 20).
+    const scroller = new VirtualScroller('viewport', makeLineFetcher(() => 'x'.repeat(400)));
+    scroller.setWordWrap(true);
+    scroller.setTotalLines(100, 'tab');
+    await flushTicks();
+    await flushTicks();
+    expect((scroller as any).heightCache.get(0)).toBe(20);
+  });
+});
+
+// Wheel / keys move the view by content pixels (real row heights): the step
+// does not depend on the spacer cap (MAX_SAFE_PIXELS) or on the average height.
+describe('content-pixel scrolling', () => {
+  let doc: ReturnType<typeof createMockDocument>;
+  let viewport: ReturnType<typeof createMockViewport>;
+
+  beforeEach(() => {
+    doc = createMockDocument();
+    viewport = doc.getElementById('viewport');
+    (globalThis as any).document = doc;
+    mockWindow();
+  });
+
+  function flushTicks(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  const fetcher: FetchLinesCallback = async (start, count) => {
+    const lines: LogLineData[] = [];
+    for (let i = 0; i < count; i++) lines.push({ index: start + i, content: `line ${start + i}` });
+    return lines;
+  };
+
+  function wheel(scroller: VirtualScroller, deltaY: number, extra: Partial<WheelEvent> = {}) {
+    const e = { deltaY, deltaX: 0, deltaMode: 0, ctrlKey: false, shiftKey: false, preventDefault: vi.fn(), ...extra };
+    (scroller as any).onWheel(e);
+    return e;
+  }
+
+  it('wheel step is the same in a capped 10M-line file as in a small one', async () => {
+    const big = new VirtualScroller('viewport', fetcher);
+    big.setTotalLines(10_000_000, 'big');
+    await flushTicks();
+    big.setViewAnchor(5_000_000, 0);
+    const e = wheel(big, 100);
+    expect(e.preventDefault).toHaveBeenCalled();
+    // 100 px / 20 px per line = 5 lines, not ~67 (the capped scrollTop map).
+    expect(big.getViewAnchor()).toEqual({ index: 5_000_005, fraction: 0 });
+    wheel(big, -40);
+    expect(big.getViewAnchor()).toEqual({ index: 5_000_003, fraction: 0 });
+  });
+
+  it('wheel walks measured wrap heights: a tall line scrolls in pixels', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setWordWrap(true);
+    scroller.setTotalLines(1000, 'tab');
+    await flushTicks();
+    const sc = scroller as any;
+    sc.heightCache.set(500, 200); // line 500 wraps to 10 visual lines
+    scroller.setViewAnchor(500, 0);
+    wheel(scroller, 100);
+    expect(scroller.getViewAnchor()).toEqual({ index: 500, fraction: 0.5 });
+    wheel(scroller, 120);
+    // 100 px left in line 500, then 20 px = one line 501.
+    expect(scroller.getViewAnchor().index).toBe(502);
+  });
+
+  it('wheel stops at the bottom; ctrl/shift wheel stays native', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(100, 'tab');
+    await flushTicks();
+    wheel(scroller, 1_000_000);
+    // 400 px viewport / 20 px = 20 lines visible: first line 80.
+    expect(scroller.getViewAnchor()).toEqual({ index: 80, fraction: 0 });
+    expect((scroller as any).anchorAtBottom).toBe(true);
+    expect(wheel(scroller, 100, { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+    expect(wheel(scroller, 100, { shiftKey: true }).preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('PageDown / Home / End on the focused viewport', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(10_000_000, 'tab');
+    await flushTicks();
+    const key = (k: string) => (scroller as any).onKeyDown({ key: k, target: viewport, preventDefault: vi.fn(), altKey: false, metaKey: false, ctrlKey: false, shiftKey: false });
+    key('PageDown');
+    expect(scroller.getViewAnchor()).toEqual({ index: 19, fraction: 0 });
+    key('End');
+    expect(scroller.getViewAnchor()).toEqual({ index: 10_000_000 - 20, fraction: 0 });
+    key('Home');
+    expect(scroller.getViewAnchor()).toEqual({ index: 0, fraction: 0 });
+  });
+
+  it('a scrollbar drag to the end shows the last line in full', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(10_000_000, 'tab');
+    await flushTicks();
+    const sc = scroller as any;
+    viewport.scrollTop = sc.scrollSpacerHeight - 400;
+    sc.onScroll();
+    expect(scroller.getViewAnchor()).toEqual({ index: 10_000_000 - 20, fraction: 0 });
+  });
+
+  it('a paused view does not drift when a capped file grows', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(10_000_000, 'tab');
+    await flushTicks();
+    scroller.setViewAnchor(4_000_000, 0.25);
+    scroller.setTotalLines(10_500_000, 'tab');
+    expect(scroller.getViewAnchor()).toEqual({ index: 4_000_000, fraction: 0.25 });
+  });
+
+  it('a new document without a saved position starts at the top', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(1000, 'a');
+    await flushTicks();
+    wheel(scroller, 2000);
+    expect(scroller.getViewAnchor().index).toBe(100);
+    scroller.setTotalLines(1000, 'b');
+    expect(scroller.getViewAnchor()).toEqual({ index: 0, fraction: 0 });
+  });
+});
+
+describe('bottom anchor', () => {
+  beforeEach(() => {
+    const doc = createMockDocument();
+    (globalThis as any).document = doc;
+    mockWindow();
+  });
+  const fetcher: FetchLinesCallback = async (start, count) =>
+    Array.from({ length: count }, (_, i) => ({ index: start + i, content: `l${start + i}` }));
+
+  it('growth while paused keeps the view; follow re-pins the new end', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(100, 'tab');
+    scroller.scrollToBottom();
+    expect(scroller.getViewAnchor()).toEqual({ index: 80, fraction: 0 });
+    scroller.setTotalLines(150, 'tab');
+    expect(scroller.getViewAnchor()).toEqual({ index: 80, fraction: 0 });
+    scroller.scrollToBottom();
+    expect(scroller.getViewAnchor()).toEqual({ index: 130, fraction: 0 });
+  });
+});
+
+// Result -> log sync: a click passes the file line, a jump notifies the host
+// (pauses follow), and a resize keeps the jump target at the jump position.
+describe('result click and jump sync', () => {
+  let viewport: any;
+  beforeEach(() => {
+    const doc = createMockDocument();
+    viewport = doc.getElementById('viewport');
+    (globalThis as any).document = doc;
+    mockWindow();
+  });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  // Filter-like fetcher: logical match i is file line i * 10.
+  const filterFetcher: FetchLinesCallback = async (start, count) =>
+    Array.from({ length: count }, (_, i) => ({ index: (start + i) * 10, content: `m${start + i}` }));
+
+  it('a row click passes the logical and the source index', async () => {
+    const scroller = new VirtualScroller('viewport', filterFetcher);
+    const clicks: [number, number][] = [];
+    scroller.setOnRowClick((i, src) => clicks.push([i, src]));
+    scroller.setTotalLines(100, 'f');
+    await flush();
+    const node = (scroller as any).renderedNodes.get(3);
+    node.onclick({ shiftKey: false, ctrlKey: false, metaKey: false });
+    expect(clicks).toEqual([[3, 30]]);
+  });
+
+  it('scrollToIndex notifies the jump callback', async () => {
+    const scroller = new VirtualScroller('viewport', filterFetcher);
+    const jumps: number[] = [];
+    scroller.setOnJump((i) => jumps.push(i));
+    scroller.setTotalLines(1000, 'main');
+    scroller.scrollToIndex(700);
+    expect(jumps).toEqual([700]);
+  });
+
+  it('a jump in a hidden pane lands at the jump position when the pane is shown', async () => {
+    const scroller = new VirtualScroller('viewport', filterFetcher);
+    scroller.setTotalLines(1000, 'main');
+    await flush();
+    viewport.clientHeight = 0; // results-only: log pane hidden
+    scroller.scrollToIndex(500);
+    await flush();
+    viewport.clientHeight = 400; // pane shown again -> ResizeObserver
+    (scroller as any).onResize();
+    // 35% of 400 px = 140 px = 7 rows above the target.
+    expect(scroller.getViewAnchor()).toEqual({ index: 493, fraction: 0 });
+  });
+
+  it('a resize after the user scrolled keeps the user position', async () => {
+    const scroller = new VirtualScroller('viewport', filterFetcher);
+    scroller.setTotalLines(1000, 'main');
+    await flush();
+    scroller.scrollToIndex(500);
+    (scroller as any).scrollByPixels(200);
+    const before = scroller.getViewAnchor();
+    (scroller as any).onResize();
+    expect(scroller.getViewAnchor()).toEqual(before);
+  });
+});
+
+// Scroll performance: per-frame work must stay small (no per-row style writes
+// for a scroll inside the mounted rows, no layout reads, no wait for off-screen
+// rows), and a mouse-wheel notch is eased over several frames.
+describe('scroll frame cost', () => {
+  let viewport: any;
+  let doc: any;
+  beforeEach(() => {
+    doc = createMockDocument();
+    viewport = doc.getElementById('viewport');
+    (globalThis as any).document = doc;
+    mockWindow();
+  });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const fetcher: FetchLinesCallback = async (start, count) =>
+    Array.from({ length: count }, (_, i) => ({ index: start + i, content: `l${start + i}` }));
+
+  it('a scroll inside the mounted rows writes only the container transform', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(10_000, 'tab');
+    await flush();
+    const sc = scroller as any;
+    const tops = new Map<number, string>();
+    for (const [idx, node] of sc.renderedNodes) tops.set(idx, node.style.top);
+    const before = sc.contentContainer.style.transform;
+    sc.scrollByPixels(30); // 1.5 rows: all visible rows stay mounted
+    for (const [idx, node] of sc.renderedNodes) {
+      if (tops.has(idx)) expect(node.style.top).toBe(tops.get(idx));
+    }
+    expect(sc.contentContainer.style.transform).not.toBe(before);
+  });
+
+  it('a wheel scroll does not read scrollTop or the viewport size', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(10_000, 'tab');
+    await flush();
+    let reads = 0;
+    let st = viewport.scrollTop;
+    Object.defineProperty(viewport, 'scrollTop', { get: () => { reads++; return st; }, set: (v) => { st = v; } });
+    Object.defineProperty(viewport, 'clientHeight', { get: () => { reads++; return 400; } });
+    (scroller as any).scrollByPixels(100);
+    expect(reads).toBe(0);
+  });
+
+  it('shows the frame at once when only off-screen buffer rows are missing', async () => {
+    const pending: (() => void)[] = [];
+    let calls = 0;
+    const slow: FetchLinesCallback = (start, count) => {
+      calls++;
+      return new Promise((res) => pending.push(() => res(
+        Array.from({ length: count }, (_, i) => ({ index: start + i, content: `l${start + i}` })))));
+    };
+    const scroller = new VirtualScroller('viewport', slow);
+    scroller.setTotalLines(100_000, 'tab');
+    pending.shift()!();
+    await flush();
+    const sc = scroller as any;
+    // Scroll to the edge of the loaded range: visible rows are cached,
+    // buffer rows below are not.
+    const lastCached = Math.max(...[...sc.lineCache.keys()]);
+    scroller.setViewAnchor(lastCached - 25, 0);
+    expect(sc.renderedNodes.has(lastCached - 25)).toBe(true);
+    expect(calls).toBe(2); // background prefetch started
+  });
+
+  it('a height-only resize keeps the mounted rows and wrap heights', async () => {
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setWordWrap(true);
+    scroller.setTotalLines(1000, 'tab');
+    await flush();
+    const sc = scroller as any;
+    const node = sc.renderedNodes.get(0);
+    sc.heightCache.set(0, 60);
+    viewport.clientHeight = 300;
+    sc.onResize();
+    expect(sc.renderedNodes.get(0)).toBe(node);
+    expect(sc.heightCache.get(0)).toBe(60);
+  });
+
+  it('a wheel notch is eased over frames and adds up to the delta', async () => {
+    const frames: FrameRequestCallback[] = [];
+    (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; };
+    const scroller = new VirtualScroller('viewport', fetcher);
+    scroller.setTotalLines(10_000, 'tab');
+    const run = () => { const f = frames.splice(0); f.forEach((cb) => cb(0)); };
+    run();
+    await flush();
+    run();
+    scroller.setViewAnchor(1000, 0);
+    run();
+    (scroller as any).onWheel({ deltaY: 100, deltaX: 0, deltaMode: 0, ctrlKey: false, shiftKey: false, preventDefault: () => {} });
+    run();
+    const a1 = scroller.getViewAnchor();
+    const moved1 = (a1.index - 1000 + a1.fraction) * 20;
+    expect(moved1).toBeGreaterThan(20);
+    expect(moved1).toBeLessThan(100);
+    for (let i = 0; i < 60 && frames.length; i++) run();
+    expect(scroller.getViewAnchor()).toEqual({ index: 1005, fraction: 0 });
+  });
+});
+
+// The viewport width is cached for scroll performance, but it must come from
+// the DOM: a cached 0 made the word-wrap container 0px wide, so the desktop
+// log showed one character per row.
+describe('content width follows the viewport', () => {
+  beforeEach(() => {
+    (globalThis as any).document = createMockDocument();
+    mockWindow();
+  });
+
+  it('word wrap sizes the content to the viewport width', () => {
+    const doc = (globalThis as any).document;
+    const viewport = doc.getElementById('viewport');
+    const scroller = new VirtualScroller('viewport', async () => []);
+    scroller.setWordWrap(true);
+    const content = viewport.children.find((c: any) => c.style.maxWidth !== undefined && c.style.maxWidth !== '')
+      ?? viewport.children.flatMap((c: any) => c.children ?? []).find((c: any) => c.style?.maxWidth);
+    expect(content?.style.width).toBe('800px');
+
+    viewport.clientWidth = 600;
+    scroller.relayout();
+    expect(content?.style.width).toBe('600px');
+  });
+});
+
+// relayout() refreshes the cached viewport size. It must also drop wrapped
+// heights measured at the old width: a ResizeObserver callback after it sees
+// no change any more and would keep them.
+describe('relayout after a width change', () => {
+  beforeEach(() => {
+    (globalThis as any).document = createMockDocument();
+    mockWindow();
+  });
+
+  it('clears wrapped heights when the width changed', () => {
+    const doc = (globalThis as any).document;
+    const viewport = doc.getElementById('viewport');
+    const scroller = new VirtualScroller('viewport', async () => []);
+    scroller.setWordWrap(true);
+    scroller.setTotalLines(100, 'doc');
+    const cache = (scroller as any).heightCache as Map<number, number>;
+    cache.set(5, 140);
+
+    scroller.relayout();
+    expect(cache.get(5)).toBe(140); // same width: keep measurements
+
+    viewport.clientWidth = 500;
+    scroller.relayout();
+    expect(cache.has(5)).toBe(false);
   });
 });

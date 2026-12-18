@@ -50,7 +50,7 @@ func (a *App) SaveSearchResults(tabID string) (string, error) {
 	matched := slices.Clone(tab.MatchedLines)
 	tab.mu.RUnlock()
 
-	file, err := os.Create(savePath) //nolint:gosec // user-provided export path is intended
+	file, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // user-provided export path is intended; 0600 because exports copy log content
 	if err != nil {
 		return "", fmt.Errorf("failed to create %s: %w", savePath, err)
 	}
@@ -233,7 +233,7 @@ func (a *App) SaveFullLogAs(tabID string) (string, error) {
 
 	total := tab.Indexer.TotalLines()
 
-	file, err := os.Create(savePath) //nolint:gosec // user-provided export path is intended
+	file, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // user-provided export path is intended; 0600 because exports copy log content
 	if err != nil {
 		return "", fmt.Errorf("failed to create %s: %w", savePath, err)
 	}
