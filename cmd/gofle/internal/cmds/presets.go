@@ -76,7 +76,8 @@ func runPresetsList(cmd *cobra.Command, _ []string) error {
 		if len(p.Levels) > 0 {
 			extra += " levels"
 		}
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%2d  %s%s\n", i+1, p.Name, extra)
+		// Name and query can come from an imported JSON file.
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%2d  %s\n", i+1, shared.TerminalSafe(p.Name+extra))
 	}
 	return nil
 }

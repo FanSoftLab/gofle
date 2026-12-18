@@ -90,3 +90,13 @@ func TestHostTrustOnOpenPinsKey(t *testing.T) {
 		t.Fatalf("known_hosts = %q, err = %v; want the trusted line", data, err)
 	}
 }
+
+// Preset names can come from `gofle presets import`.
+func TestPresetListSanitizesNames(t *testing.T) {
+	m := newTestModel(t, []string{"x"})
+	m.presetList = []config.SearchPreset{{Name: "p\x1b]0;pwned\x07"}}
+
+	if out := m.presetView(); strings.Contains(out, "\x1b]") || strings.Contains(out, "\x07") {
+		t.Fatalf("escape sequence reached the frame: %q", out)
+	}
+}

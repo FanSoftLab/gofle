@@ -748,7 +748,8 @@ func (m model) presetView() string {
 		return b.String()
 	}
 	for i, p := range m.presetList {
-		line := fmt.Sprintf("%2d  %s", i+1, p.Name)
+		// Preset names can come from an imported JSON file.
+		line := fmt.Sprintf("%2d  %s", i+1, safeText(p.Name))
 		if i == m.presetCursor {
 			line = matchCursorStyle.Render(line)
 		}
