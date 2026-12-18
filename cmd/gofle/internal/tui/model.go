@@ -6,7 +6,6 @@ import (
 	"GoFLE/pkg/indexer"
 	"GoFLE/pkg/remote"
 	"GoFLE/pkg/search"
-	"GoFLE/pkg/ssh"
 	"context"
 	"fmt"
 	"sort"
@@ -130,20 +129,20 @@ type model struct {
 	// Remote interactive connect + optional-path remote directory browser.
 	// Protocol-agnostic: the form carries a protocol field and the lister /
 	// streamer are dispatched on it (ssh or ftp). See remote.go.
-	remoteMode           bool                     // connect form open
-	remoteBrowseMode     bool                     // remote directory listing overlay open
-	remoteForm           []textinput.Model        // protocol, host, port, user, auth, password, keyPath, remotePath
-	remoteFormFocus      int                      // focused form field index
-	remoteEntries        []remote.DirEntry        // current directory listing
-	remoteCursor         int                      // highlighted entry index
-	remoteTop            int                      // first visible entry in the remote browser (windowed list)
-	remoteCurrentPath    string                   // path being browsed (""/"~" = home)
-	remoteLoading        bool                     // listing in flight
-	remoteOpening        bool                     // stream open (dial+index) in flight
-	remoteProto          string                   // protocol of the active connection (ssh/ftp)
-	remoteBrowseErr      string                   // last listing/browse error
-	remoteHostPrompt     *ssh.HostKeyUnknownError // pending unknown-host trust prompt (ssh only)
-	remoteAfterTrustOpen bool                     // after trusting host: open stream (vs re-list)
+	remoteMode           bool              // connect form open
+	remoteBrowseMode     bool              // remote directory listing overlay open
+	remoteForm           []textinput.Model // protocol, host, port, user, auth, password, keyPath, remotePath
+	remoteFormFocus      int               // focused form field index
+	remoteEntries        []remote.DirEntry // current directory listing
+	remoteCursor         int               // highlighted entry index
+	remoteTop            int               // first visible entry in the remote browser (windowed list)
+	remoteCurrentPath    string            // path being browsed (""/"~" = home)
+	remoteLoading        bool              // listing in flight
+	remoteOpening        bool              // stream open (dial+index) in flight
+	remoteProto          string            // protocol of the active connection (ssh/ftp)
+	remoteBrowseErr      string            // last listing/browse error
+	remoteHostPrompt     *hostTrustPrompt  // pending unknown host key / FTPS certificate prompt
+	remoteAfterTrustOpen bool              // after trusting host: open stream (vs re-list)
 	// lastRemoteCfg holds the connection used for the currently open remote
 	// file so "browse other file on this server" can reuse credentials without
 	// re-prompting. Nil when the open target is local.

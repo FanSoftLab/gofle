@@ -48,7 +48,7 @@ Single-table reference of all settings with keys, types, defaults, and config fi
 | Connection Timeout | `ssh_timeout` | int | `15` | `5`–`120` (sec) | settings.json | v2.0 | No |
 | Stall Timeout | `stall_timeout` | int | `30` | `10`–`300` (sec) | settings.json | v2.0 | No |
 | Auto-Accept Host Key | `auto_accept_host_key` | bool | `false` | `true`, `false` | settings.json | v2.0 | No |
-| Remember Passwords | `remember_passwords` | bool | `true` | `true`, `false` (deletes stored) | settings.json | Unreleased | No |
+| Remember Passwords | `remember_passwords` | bool | `true` | `true`, `false` (deletes stored); also in TUI settings | settings.json | Unreleased | No |
 | Failed Attempt Limit | `conn_max_attempts` | int | `3` | `1`–`10` | settings.json | v2.0 | No |
 | Attempt Window | `conn_window` | int | `10` | `1`–`60` (min) | settings.json | v2.0 | No |
 | Lockout Duration | `conn_lockout` | int | `15` | `1`–`120` (min) | settings.json | v2.0 | No |

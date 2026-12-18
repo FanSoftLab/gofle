@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **"Remember passwords" in the TUI settings** (F2 or `,`), the same
+  setting as in the desktop app; `n` deletes the stored passwords.
 - **Third-party license texts ship with GoFLE.** `third_party/licenses/` holds
   the license of every Go module compiled in (collected by
   `scripts/collect-licenses.sh`), Go's own license, the OFL texts of the bundled
@@ -57,6 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **CLI no longer writes FTPS certificate pins into the SSH `known_hosts`.**
+  The TUI, `gofle open`, `gofle ftp` and `gofle recent` pinned FTPS
+  certificates in `known_hosts`; one such line made every later SSH connection
+  fail (`knownhosts: missing key type pattern`), and an FTP host that also had
+  an SSH key was reported as a possible MITM. Pins now go to `ftp_certs`, the
+  store the desktop app uses; existing stray lines are moved there on start.
+- **TUI asks to trust an unknown FTPS certificate** instead of failing the
+  connection, and `gofle open ftp://…` asks too. The trust prompt is now also
+  shown while browsing a remote directory (it was answered blind before).
 - **Help → Licenses was out of date.** It now lists what ships in GoFLE (Go
   runtime, credential-store and WebView modules, Medeo Mono, Feather and Font
   Awesome icons) and no longer lists build tools. Search highlighting in the

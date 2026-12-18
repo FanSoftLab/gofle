@@ -157,7 +157,7 @@ func runRemote(cmd *cobra.Command, proto string, args []string) error {
 
 	paths := remotePaths{
 		KnownHostsPath: cfg.KnownHostsPath(),
-		FTPCerts:       cfg.KnownHostsPath(),
+		FTPCerts:       cfg.FTPCertsPath(),
 	}
 
 	rcfg := remote.Config{

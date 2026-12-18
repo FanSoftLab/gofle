@@ -440,11 +440,7 @@ func (m model) remoteFormView() string {
 		b.WriteString("\n" + errorStyle.Render(safeText(m.remoteBrowseErr)))
 	}
 
-	if m.remoteHostPrompt != nil {
-		b.WriteString("\n\n" + errorStyle.Render(
-			fmt.Sprintf("Unknown host %s (fingerprint %s).\nPress y to trust and continue, n to cancel.",
-				m.remoteHostPrompt.Host, m.remoteHostPrompt.Fingerprint)))
-	}
+	b.WriteString(m.trustPromptView())
 
 	return b.String()
 }
@@ -500,6 +496,8 @@ func (m model) remoteBrowseView() string {
 	if m.remoteBrowseErr != "" {
 		b.WriteString("\n" + errorStyle.Render(safeText(m.remoteBrowseErr)))
 	}
+
+	b.WriteString(m.trustPromptView())
 
 	b.WriteString("\n" + hintStyle.Render("↑↓/jk move  ·  Enter open / enter dir  ·  Backspace/u parent (above home OK)  ·  Esc form"))
 
@@ -1612,4 +1610,24 @@ var (
 // sequences into the frame.
 func safeText(s string) string {
 	return shared.TerminalSafe(s)
+}
+
+// trustPromptView renders the pending trust prompt, or "" when there is none.
+func (m model) trustPromptView() string {
+	if m.remoteHostPrompt == nil {
+		return ""
+	}
+
+	return "\n\n" + errorStyle.Render(
+		fmt.Sprintf("Unknown %s %s (fingerprint %s).\nPress y to trust and continue, n to cancel.",
+			trustSubject(m.remoteHostPrompt), safeText(m.remoteHostPrompt.Host), m.remoteHostPrompt.Fingerprint))
+}
+
+// trustSubject names what the trust prompt is about.
+func trustSubject(p *hostTrustPrompt) string {
+	if p.FTP {
+		return "FTPS certificate for"
+	}
+
+	return "host"
 }

@@ -4,6 +4,7 @@ import (
 	"GoFLE/cmd/gofle/internal/shared"
 	"GoFLE/cmd/gofle/internal/tui"
 	"GoFLE/pkg/config"
+	"GoFLE/pkg/ftp"
 	"GoFLE/pkg/ssh"
 	"bufio"
 	"context"
@@ -60,12 +61,12 @@ func openViewer(cmd *cobra.Command, target string, autoRestore bool) error {
 
 	idx, se, cleanup, err := shared.ResolveTarget(ctx, target, cfg)
 	if err != nil {
-		hk, ok := errors.AsType[*ssh.HostKeyUnknownError](err)
+		prompt, ok := trustPromptFor(cfg, err)
 		if !ok {
 			return err
 		}
 
-		trusted, terr := confirmHostKey(cmd, cfg, hk)
+		trusted, terr := confirmHostKey(cmd, prompt)
 		if terr != nil {
 			return terr
 		}
@@ -90,13 +91,44 @@ func openViewer(cmd *cobra.Command, target string, autoRestore bool) error {
 	return tui.RunView(ctx, idx, se, cleanup, cfg, target, autoRestore)
 }
 
-// confirmHostKey surfaces an unknown SSH host key's fingerprint, asks the user
-// whether to trust it, and records it in known_hosts when the answer is "y". It
-// reports whether the key was accepted; a declined key is not an error, while a
-// failure to persist an accepted key is.
-func confirmHostKey(cmd *cobra.Command, cfg *config.AppConfig, hk *ssh.HostKeyUnknownError) (bool, error) {
+// hostTrust is an unknown SSH host key or FTPS certificate waiting for the
+// user's answer, with the function that pins it.
+type hostTrust struct {
+	host, fingerprint string
+	save              func() error
+}
+
+// trustPromptFor turns an unknown-host error from either transport into a
+// prompt; ok is false for any other error.
+func trustPromptFor(cfg *config.AppConfig, err error) (hostTrust, bool) {
+	if hk, ok := errors.AsType[*ssh.HostKeyUnknownError](err); ok {
+		return hostTrust{hk.Host, hk.Fingerprint, func() error {
+			if werr := ssh.WriteKnownHost(cfg.KnownHostsPath(), hk.Line); werr != nil {
+				return fmt.Errorf("failed to write known_hosts: %w", werr)
+			}
+			return nil
+		}}, true
+	}
+
+	if ce, ok := errors.AsType[*ftp.CertUnknownError](err); ok {
+		return hostTrust{ce.Host, "SHA256 " + ce.Fingerprint, func() error {
+			if werr := ftp.WriteCertTrust(cfg.FTPCertsPath(), ce.Line); werr != nil {
+				return fmt.Errorf("failed to write ftp_certs: %w", werr)
+			}
+			return nil
+		}}, true
+	}
+
+	return hostTrust{}, false
+}
+
+// confirmHostKey surfaces an unknown host key or certificate fingerprint, asks
+// the user whether to trust it, and pins it when the answer is "y". It reports
+// whether it was accepted; a decline is not an error, while a failure to
+// persist an accepted key is.
+func confirmHostKey(cmd *cobra.Command, hk hostTrust) (bool, error) {
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "The authenticity of host %q can't be established.\n%s\nTrust this host? (y/N) ",
-		hk.Host, hk.Fingerprint)
+		hk.host, hk.fingerprint)
 
 	reader := bufio.NewReader(cmd.InOrStdin())
 
@@ -110,8 +142,8 @@ func confirmHostKey(cmd *cobra.Command, cfg *config.AppConfig, hk *ssh.HostKeyUn
 		return false, nil
 	}
 
-	if werr := ssh.WriteKnownHost(cfg.KnownHostsPath(), hk.Line); werr != nil {
-		return false, fmt.Errorf("failed to write known_hosts: %w", werr)
+	if werr := hk.save(); werr != nil {
+		return false, werr
 	}
 
 	return true, nil

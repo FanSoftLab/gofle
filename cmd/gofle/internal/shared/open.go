@@ -171,7 +171,7 @@ func resolveFTP(ctx context.Context, target string, c *config.AppConfig) (idx *i
 		Password:       password,
 		RemoteFilePath: remotePath,
 		TLSMode:        tlsMode,
-		KnownHostsPath: c.KnownHostsPath(),
+		KnownHostsPath: c.FTPCertsPath(),
 	}
 
 	s, err := ftp.NewStreamer(ctx, cfg)

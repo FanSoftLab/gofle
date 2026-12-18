@@ -609,10 +609,32 @@ func (m *model) remoteBrowseBack() {
 	m.remoteForm[0].Focus()
 }
 
-// remoteHostTrustKey resolves the inline unknown-host trust prompt (y = trust and
-// continue, n/esc = cancel). Trusting persists the key and then either re-opens
-// the stream (form submit) or re-lists the directory (browser). FTP has no
-// equivalent prompt.
+// hostTrustPrompt is an unknown SSH host key or FTPS server certificate the
+// user has to accept before the connection is retried.
+type hostTrustPrompt struct {
+	Host        string
+	Fingerprint string
+	Line        string // line to pin (known_hosts or ftp_certs format)
+	FTP         bool   // pin in ftp_certs instead of known_hosts
+}
+
+// trustPromptFor returns the trust prompt for an unknown-host error of either
+// transport, or nil for any other error.
+func trustPromptFor(err error) *hostTrustPrompt {
+	if hk, ok := errors.AsType[*ssh.HostKeyUnknownError](err); ok {
+		return &hostTrustPrompt{Host: hk.Host, Fingerprint: hk.Fingerprint, Line: hk.Line}
+	}
+
+	if ce, ok := errors.AsType[*ftp.CertUnknownError](err); ok {
+		return &hostTrustPrompt{Host: ce.Host, Fingerprint: "SHA256 " + ce.Fingerprint, Line: ce.Line, FTP: true}
+	}
+
+	return nil
+}
+
+// remoteHostTrustKey resolves the inline trust prompt (y = trust and continue,
+// n/esc = cancel). Trusting pins the SSH host key or FTPS certificate and then
+// either re-opens the stream (form submit) or re-lists the directory (browser).
 func (m *model) remoteHostTrustKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	host := ""
 	if m.remoteHostPrompt != nil {
@@ -621,18 +643,20 @@ func (m *model) remoteHostTrustKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "y", "Y":
-		line := m.remoteHostPrompt.Line
+		prompt := m.remoteHostPrompt
 
 		m.remoteHostPrompt = nil
 
-		knownHosts := ""
-		if m.cfg != nil {
-			knownHosts = m.cfg.KnownHostsPath()
+		// Pin first for BOTH branches: re-opening without it hit the same
+		// unknown key and showed the prompt again, forever.
+		var err error
+		if prompt.FTP {
+			err = ftp.WriteCertTrust(m.ftpCertsPath(), prompt.Line)
+		} else {
+			err = ssh.WriteKnownHost(m.knownHostsPath(), prompt.Line)
 		}
 
-		// Pin the key first for BOTH branches: re-opening without it hit the
-		// same unknown key and showed the prompt again, forever.
-		if err := ssh.WriteKnownHost(knownHosts, line); err != nil {
+		if err != nil {
 			m.remoteBrowseErr = err.Error()
 			return *m, nil
 		}
@@ -655,14 +679,29 @@ func (m *model) remoteHostTrustKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return *m, nil
 }
 
+// knownHostsPath is the SSH known_hosts file ("" without a config).
+func (m *model) knownHostsPath() string {
+	if m.cfg == nil {
+		return ""
+	}
+
+	return m.cfg.KnownHostsPath()
+}
+
+// ftpCertsPath is the FTPS certificate trust store ("" without a config).
+func (m *model) ftpCertsPath() string {
+	if m.cfg == nil {
+		return ""
+	}
+
+	return m.cfg.FTPCertsPath()
+}
+
 // remoteListCmd is the async tea.Cmd that dials and lists one remote directory.
 // It dispatches on the protocol to the matching backend lister.
 func (m *model) remoteListCmd(path string, cfg remote.Config) tea.Cmd {
 	return func() tea.Msg {
-		knownHosts := ""
-		if m.cfg != nil {
-			knownHosts = m.cfg.KnownHostsPath()
-		}
+		knownHosts := m.knownHostsPath()
 
 		var (
 			lister remote.Lister
@@ -679,7 +718,7 @@ func (m *model) remoteListCmd(path string, cfg remote.Config) tea.Cmd {
 				Password:       cfg.Password,
 				RemoteFilePath: "",
 				TLSMode:        cfg.TLSMode,
-				KnownHostsPath: knownHosts,
+				KnownHostsPath: m.ftpCertsPath(),
 			})
 		default:
 			lister, lerr = ssh.NewLister(ssh.Config{
@@ -727,9 +766,9 @@ type remoteOpenedMsg struct {
 	se      *search.SearchEngine
 	cleanup func()
 	status  string
-	// hkErr is set (instead of err) when the dial tripped an unknown-host trust
-	// prompt; the handler then surfaces the prompt rather than a bare error.
-	hkErr *ssh.HostKeyUnknownError
+	// hkErr is set (instead of err) when the dial tripped an unknown host key
+	// or FTPS certificate; the handler then surfaces the trust prompt.
+	hkErr *hostTrustPrompt
 	err   error
 }
 
@@ -739,10 +778,7 @@ type remoteOpenedMsg struct {
 // during the (potentially minutes-long) remote open (H1).
 func (m *model) openRemoteCmd(cfg remote.Config) tea.Cmd {
 	return func() tea.Msg {
-		knownHosts := ""
-		if m.cfg != nil {
-			knownHosts = m.cfg.KnownHostsPath()
-		}
+		knownHosts := m.knownHostsPath()
 
 		var (
 			s   remote.Streamer
@@ -759,7 +795,7 @@ func (m *model) openRemoteCmd(cfg remote.Config) tea.Cmd {
 				Password:       cfg.Password,
 				RemoteFilePath: cfg.RemoteFilePath,
 				TLSMode:        cfg.TLSMode,
-				KnownHostsPath: knownHosts,
+				KnownHostsPath: m.ftpCertsPath(),
 			})
 		default:
 			s, err = ssh.NewStreamerContext(m.ctx, ssh.Config{
@@ -775,7 +811,7 @@ func (m *model) openRemoteCmd(cfg remote.Config) tea.Cmd {
 		}
 
 		if err != nil {
-			if hk, ok := errors.AsType[*ssh.HostKeyUnknownError](err); ok {
+			if hk := trustPromptFor(err); hk != nil {
 				return remoteOpenedMsg{cfg: cfg, hkErr: hk}
 			}
 

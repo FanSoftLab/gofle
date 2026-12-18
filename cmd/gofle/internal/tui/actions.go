@@ -5,10 +5,8 @@ import (
 	"GoFLE/pkg/config"
 	"GoFLE/pkg/remote"
 	"GoFLE/pkg/search"
-	"GoFLE/pkg/ssh"
 	"bufio"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1151,7 +1149,7 @@ func (m *model) applyRemoteListed(msg remoteListedMsg) {
 
 	if msg.err != nil {
 		// An unknown host key surfaces a trust prompt instead of a bare error.
-		if hk, ok := errors.AsType[*ssh.HostKeyUnknownError](msg.err); ok {
+		if hk := trustPromptFor(msg.err); hk != nil {
 			m.remoteHostPrompt = hk
 			m.remoteAfterTrustOpen = false // listing is always a browse context
 			m.remoteBrowseErr = ""

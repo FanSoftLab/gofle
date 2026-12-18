@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"GoFLE/pkg/config"
+	"GoFLE/pkg/ftp"
 	"GoFLE/pkg/remote"
 	"GoFLE/pkg/ssh"
 
@@ -78,7 +79,7 @@ func TestHostTrustOnOpenPinsKey(t *testing.T) {
 	}
 
 	line := "example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-	m.remoteHostPrompt = &ssh.HostKeyUnknownError{Host: "example.com", Fingerprint: "SHA256:x", Line: line}
+	m.remoteHostPrompt = trustPromptFor(&ssh.HostKeyUnknownError{Host: "example.com", Fingerprint: "SHA256:x", Line: line})
 	m.remoteAfterTrustOpen = true
 
 	if _, cmd := m.remoteHostTrustKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}); cmd == nil {
@@ -98,5 +99,76 @@ func TestPresetListSanitizesNames(t *testing.T) {
 
 	if out := m.presetView(); strings.Contains(out, "\x1b]") || strings.Contains(out, "\x07") {
 		t.Fatalf("escape sequence reached the frame: %q", out)
+	}
+}
+
+// An unknown FTPS certificate gets the same prompt; y pins it in ftp_certs,
+// never in known_hosts (an FTPS line there breaks every SSH connection).
+func TestFTPCertTrustPinsInFTPCerts(t *testing.T) {
+	m := newTestModel(t, []string{"x"})
+	m.cfg = config.NewTestConfig(t)
+
+	m.remoteForm = make([]textinput.Model, 8)
+	for i := range m.remoteForm {
+		m.remoteForm[i] = textinput.New()
+	}
+
+	fp := strings.Repeat("ab", 32)
+	line := "[ftp.example]:21 " + fp
+	m.applyRemoteListed(remoteListedMsg{err: &ftp.CertUnknownError{Host: "[ftp.example]:21", Fingerprint: fp, Line: line}})
+
+	if m.remoteHostPrompt == nil || !m.remoteHostPrompt.FTP {
+		t.Fatalf("prompt = %+v, want an FTPS trust prompt", m.remoteHostPrompt)
+	}
+
+	if !strings.Contains(m.remoteFormView(), "FTPS certificate") {
+		t.Fatal("prompt is not shown on the form")
+	}
+
+	if !strings.Contains(m.remoteBrowseView(), "FTPS certificate") {
+		t.Fatal("prompt is not shown in the browser")
+	}
+
+	if _, cmd := m.remoteHostTrustKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}); cmd == nil {
+		t.Fatal("expected the listing to be re-run")
+	}
+
+	data, err := os.ReadFile(m.cfg.FTPCertsPath())
+	if err != nil || !strings.Contains(string(data), line) {
+		t.Fatalf("ftp_certs = %q, err = %v; want the pinned line", data, err)
+	}
+
+	if _, err := os.Stat(m.cfg.KnownHostsPath()); err == nil {
+		t.Fatal("known_hosts must not be written for FTPS")
+	}
+}
+
+// "Remember passwords: n" in the TUI settings stops saving passwords and
+// deletes the stored ones, as the GUI setting does.
+func TestSettingsRememberPasswordsOffForgets(t *testing.T) {
+	m := newTestModel(t, []string{"x"})
+	m.cfg = config.NewTestConfig(t)
+
+	sum := &config.SSHConfigSummary{Host: "h", Port: 22, Username: "u", AuthType: "password", Password: "p"}
+	if err := m.cfg.AddRecentFile("ssh://h:22/x", 0, true, sum); err != nil {
+		t.Fatal(err)
+	}
+
+	m.fillSettingsForm()
+	if got := m.settingsForm[setFieldRememberPw].Value(); got != "y" {
+		t.Fatalf("remember passwords = %q, want y", got)
+	}
+
+	m.settingsForm[setFieldRememberPw].SetValue("n")
+	if err := m.applySettingsForm(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !m.cfg.DisablePasswordSaving {
+		t.Fatal("DisablePasswordSaving not set")
+	}
+
+	if p := m.cfg.GetRecentFiles()[0].SSH.Password; p != "" {
+		t.Fatalf("stored password = %q, want it deleted", p)
 	}
 }

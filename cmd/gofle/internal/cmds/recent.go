@@ -120,7 +120,7 @@ func browseRecentServer(cmd *cobra.Command, cfg *config.AppConfig, item config.R
 
 	paths := remotePaths{
 		KnownHostsPath: cfg.KnownHostsPath(),
-		FTPCerts:       cfg.KnownHostsPath(),
+		FTPCerts:       cfg.FTPCertsPath(),
 	}
 
 	ctx := cmd.Context()

@@ -15,6 +15,8 @@ Complete history of user-visible changes for each GoFLE release.
 
 ### Added
 
+- **"Remember passwords" in the TUI settings** (F2 or `,`), the same
+  setting as in the desktop app; `n` deletes the stored passwords.
 - **Third-party license texts ship with GoFLE.** `third_party/licenses/` holds
   the license of every Go module compiled in (collected by
   `scripts/collect-licenses.sh`), Go's own license, the OFL texts of the bundled
@@ -64,6 +66,15 @@ Complete history of user-visible changes for each GoFLE release.
 
 ### Fixed
 
+- **CLI no longer writes FTPS certificate pins into the SSH `known_hosts`.**
+  The TUI, `gofle open`, `gofle ftp` and `gofle recent` pinned FTPS
+  certificates in `known_hosts`; one such line made every later SSH connection
+  fail (`knownhosts: missing key type pattern`), and an FTP host that also had
+  an SSH key was reported as a possible MITM. Pins now go to `ftp_certs`, the
+  store the desktop app uses; existing stray lines are moved there on start.
+- **TUI asks to trust an unknown FTPS certificate** instead of failing the
+  connection, and `gofle open ftp://…` asks too. The trust prompt is now also
+  shown while browsing a remote directory (it was answered blind before).
 - **SSH/FTP connection rate limiting bug.** The first failed connection attempt incorrectly triggered an immediate 5-minute lockout due to `lockedUntil` being set unconditionally in `recordConnFailure`. Now lockout only occurs after the configured number of failed attempts (default 20).
 - **Default rate limit values increased** to be less aggressive for normal use: max attempts 5→20, window 15→5 min, lockout 5→1 min.
 - **Jump to a selected search result with word wrap on.** In the terminal

@@ -426,6 +426,7 @@ func LoadConfig() (*AppConfig, error) {
 	cfg.loadHistory()
 	cfg.resolveKeyConflict()
 	cfg.migrateLegacySecrets()
+	cfg.moveFTPCertsOutOfKnownHosts()
 
 	return cfg, nil
 }

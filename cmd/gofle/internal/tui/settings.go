@@ -25,6 +25,7 @@ const (
 	setFieldSearchRegex
 	setFieldSearchInvert
 	setFieldSaveTabs
+	setFieldRememberPw
 	setFieldHlPrimary
 	setFieldHlAnd
 	setFieldHlNearby
@@ -47,6 +48,7 @@ var setFieldLabels = []string{
 	"Default regex",
 	"Default invert",
 	"Save tabs on exit",
+	"Remember passwords",
 	"Highlight primary",
 	"Highlight AND",
 	"Highlight nearby",
@@ -68,6 +70,7 @@ var setFieldHints = []string{
 	"y/n — regex search by default",
 	"y/n — invert match by default",
 	"y/n — persist open tabs to saved_session.json",
+	"y/n — store SSH/FTP passwords (encrypted); n deletes the stored ones",
 	"y/n — color primary search hits",
 	"y/n — color secondary AND hits",
 	"y/n — color nearby pattern hits",
@@ -121,6 +124,7 @@ func (m *model) fillSettingsForm() {
 	m.settingsForm[setFieldSearchRegex].SetValue(boolYN(m.cfg.DefaultSearchRegex))
 	m.settingsForm[setFieldSearchInvert].SetValue(boolYN(m.cfg.DefaultSearchInvert))
 	m.settingsForm[setFieldSaveTabs].SetValue(boolYN(m.cfg.SaveTabsExit))
+	m.settingsForm[setFieldRememberPw].SetValue(boolYN(!m.cfg.DisablePasswordSaving))
 	m.settingsForm[setFieldHlPrimary].SetValue(boolYN(m.cfg.HlPrimary))
 	m.settingsForm[setFieldHlAnd].SetValue(boolYN(m.cfg.HlSecondary))
 	m.settingsForm[setFieldHlNearby].SetValue(boolYN(m.cfg.HlNearby))
@@ -194,6 +198,10 @@ func (m *model) applySettingsForm() error {
 	m.cfg.DefaultSearchRegex = parseYN(m.settingsForm[setFieldSearchRegex].Value(), m.cfg.DefaultSearchRegex)
 	m.cfg.DefaultSearchInvert = parseYN(m.settingsForm[setFieldSearchInvert].Value(), m.cfg.DefaultSearchInvert)
 	m.cfg.SaveTabsExit = parseYN(m.settingsForm[setFieldSaveTabs].Value(), m.cfg.SaveTabsExit)
+	remember := parseYN(m.settingsForm[setFieldRememberPw].Value(), !m.cfg.DisablePasswordSaving)
+	// Turning it off also drops the passwords already stored (as in the GUI).
+	forget := !remember && !m.cfg.DisablePasswordSaving
+	m.cfg.DisablePasswordSaving = !remember
 	m.cfg.HlPrimary = parseYN(m.settingsForm[setFieldHlPrimary].Value(), m.cfg.HlPrimary)
 	m.cfg.HlSecondary = parseYN(m.settingsForm[setFieldHlAnd].Value(), m.cfg.HlSecondary)
 	m.cfg.HlNearby = parseYN(m.settingsForm[setFieldHlNearby].Value(), m.cfg.HlNearby)
@@ -201,6 +209,12 @@ func (m *model) applySettingsForm() error {
 
 	if err := m.cfg.Save(); err != nil {
 		return fmt.Errorf("save settings: %w", err)
+	}
+
+	if forget {
+		if err := m.cfg.ForgetStoredPasswords(); err != nil {
+			return fmt.Errorf("forget stored passwords: %w", err)
+		}
 	}
 
 	// Apply immediately to the live viewer.
