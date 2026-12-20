@@ -16,7 +16,6 @@
 [Features](#features) ·
 [SSH & FTP](#remote-logs-ssh--ftp) ·
 [CLI](#cli-companion) ·
-[Web UI](#web-ui) ·
 [Build](#building-from-source) ·
 [Docs](https://gofle.dev)
 
@@ -87,7 +86,7 @@ Press **F1** in the app for the built-in help (Ukrainian / English, searchable).
 
 - SSH and FTP/FTPS streaming with host-key and certificate pinning.
 - Recent list shared between GUI and CLI; credentials encrypted at rest.
-- Browser UI (`-web`) and a terminal viewer (`gofle_cli`) on the same backend.
+- Terminal viewer (`gofle_cli`) on the same backend.
 
 <details>
 <summary><b>Search pipeline and per-filter cost</b></summary>
@@ -140,26 +139,6 @@ opens in the GUI (**Open via SSH** also accepts `ftp://`) and in the CLI.
 An unknown host key or certificate is shown with its SHA-256 fingerprint and is
 saved only after you confirm it. A key or certificate that changes after you
 trust it is rejected as a possible MITM.
-
-## Web UI
-
-The same frontend runs in a browser:
-
-```bash
-./gofle -web                  # 127.0.0.1:8080
-./gofle -web 127.0.0.1:9090   # custom address
-```
-
-Open the URL printed at startup (`http://127.0.0.1:8080/?token=…`). The token is
-new on each run; set `GOFLE_WEB_TOKEN` (16+ characters) to keep it fixed. The
-browser stores it in a cookie; scripts send `Authorization: Bearer <token>`.
-
-> [!WARNING]
-> `-web :9090` or `-web 0.0.0.0:9090` exposes the server over plain HTTP. The token
-> and log data can be intercepted, so use it only on a trusted network.
-
-Local files are uploaded through the browser file picker; SSH/FTP works as on the
-desktop. Search progress and tail updates arrive over WebSocket.
 
 ## CLI companion
 
@@ -386,7 +365,7 @@ license texts with `scripts/collect-licenses.sh`.
 ## Architecture
 
 The Go `App` is bound to the webview through Wails; the frontend calls its methods
-via the generated `wailsjs` bridge (or over HTTP/WebSocket in web mode).
+via the generated `wailsjs` bridge.
 
 ```mermaid
 flowchart LR
@@ -439,7 +418,6 @@ flowchart LR
 ```text
 gofle/
 ├── main.go, app*.go       # Wails entry point; App: tabs, polling, search, sessions, secrets
-├── webserver.go, webauth.go  # -web mode: REST + WebSocket, token guard
 ├── cmd/gofle/             # CLI companion (cobra + Bubbletea)
 ├── pkg/
 │   ├── indexer/           # Offset index, pread line access, incremental tail

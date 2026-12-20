@@ -1,9 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"GoFLE/pkg/config"
@@ -13,7 +10,7 @@ import (
 func secretsTestApp(t *testing.T) *App {
 	t.Helper()
 
-	return &App{cfg: config.NewTestConfig(t), tabs: make(map[string]*TabState), hub: NewEventHub()}
+	return &App{cfg: config.NewTestConfig(t), tabs: make(map[string]*TabState)}
 }
 
 func storedLogin() *config.SSHConfigSummary {
@@ -108,41 +105,5 @@ func TestRememberPasswordsOffForgetsStored(t *testing.T) {
 
 	if v, _ := app.GetSettings(); v["remember_passwords"] != false {
 		t.Fatalf("GetSettings remember_passwords = %v, want false", v["remember_passwords"])
-	}
-}
-
-func TestCloseTabRemovesUpload(t *testing.T) {
-	path, err := saveUpload(strings.NewReader("2026-01-01 INFO x\n"), "up.log")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	dir := filepath.Dir(path)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-
-	app := secretsTestApp(t)
-
-	stats, err := app.OpenFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := app.CloseTab(stats.TabID); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("upload dir still present after CloseTab: %v", err)
-	}
-}
-
-func TestUploadDirOfIgnoresOtherPaths(t *testing.T) {
-	for _, p := range []string{
-		"/var/log/app.log",
-		filepath.Join(t.TempDir(), "gofle-upload-x", "a.log"),
-	} {
-		if _, ok := uploadDirOf(p); ok {
-			t.Errorf("uploadDirOf(%q) = true, want false", p)
-		}
 	}
 }

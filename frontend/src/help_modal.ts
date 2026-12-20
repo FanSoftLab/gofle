@@ -81,8 +81,8 @@ export class HelpModal {
       if (e.target === this.modal) this.close();
     });
     // Links must never load inside the app window: a page there could reach
-    // the backend bindings. Open them in the system browser (desktop) or a new
-    // tab (web mode); anything that is not https is ignored.
+    // the backend bindings. Open them in the system browser; anything that is
+    // not https is ignored.
     this.panelsEl.addEventListener('click', (e) => {
       const a = (e.target as HTMLElement | null)?.closest('a[href]');
       if (!a) return;

@@ -207,8 +207,6 @@ func (a *App) CloseTab(tabID string) (bool, error) {
 		closeRemoteStreamerAsync(s)
 	}
 
-	filePath := tab.FilePath
-
 	tab.mu.Unlock()
 
 	delete(a.tabs, tabID)
@@ -216,10 +214,6 @@ func (a *App) CloseTab(tabID string) (bool, error) {
 	if a.activeTab == tabID {
 		a.activeTab = ""
 	}
-
-	// A web upload is a private temp copy and one path maps to one tab, so
-	// it goes with the tab.
-	removeUploadDir(filePath)
 
 	return true, nil
 }

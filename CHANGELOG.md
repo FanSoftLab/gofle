@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **Web mode (`-web`).** GoFLE no longer runs as an HTTP + WebSocket server
+  for a browser. Use the desktop app or the CLI companion (`gofle`).
+  `GOFLE_WEB_TOKEN` is ignored.
 - **Syntax colouring of log text in the desktop app.** Dates, IPs, URLs, JSON
   keys, levels and other tokens are no longer coloured; search matches are
   still highlighted. Rendering is faster, most on long lines. The TUI never

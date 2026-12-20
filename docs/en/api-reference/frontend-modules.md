@@ -31,7 +31,6 @@ frontend/src/
 ├── confirm_dialog.ts       # Reusable confirmation dialog
 ├── input_history.ts        # Search input history management
 ├── search_advanced.ts      # Advanced filters bar (chips + forms)
-├── web_client.ts           # WebSocket client for -web mode
 ├── vite-env.d.ts           # Vite type declarations
 ├── wails.d.ts              # Wails runtime types
 └── wailsjs/                # Auto-generated Go↔JS bridge
@@ -50,7 +49,6 @@ frontend/src/
 - Wire Wails event listeners (`file_updated`, `search_progress`, etc.)
 - Register global keyboard shortcuts
 - Bootstrap i18n, theme, settings
-- Handle `-web` mode WebSocket server
 
 **Key Exports**:
 ```typescript
@@ -350,16 +348,6 @@ function confirm(title: string, message: string): Promise<boolean>
 - Up/Down navigation in input
 - Configurable depth (Settings → Search → History size)
 - Persist to `settings.json`
-
----
-
-### `web_client.ts` — WebSocket Client (-web mode)
-
-**Responsibilities**:
-- Connect to GoFLE `-web` HTTP server
-- Handle WebSocket messages: log lines, search results, progress
-- Reconnection logic
-- File upload via HTTP (browser file picker)
 
 ---
 

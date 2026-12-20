@@ -170,10 +170,6 @@ type App struct {
 	// Key is "host:port", value is attempt info.
 	connAttemptsMu sync.Mutex
 	connAttempts   map[string]*connAttemptInfo
-	// hub broadcasts events to web UI WebSocket clients. Always non-nil.
-	hub *EventHub
-	// webMode is true when running as HTTP server (no Wails runtime).
-	webMode bool
 }
 
 // connAttemptInfo tracks connection attempts for rate limiting.
@@ -221,19 +217,15 @@ func NewApp() (*App, error) {
 		pendingFTPHost:   make(map[string]string),
 		pendingFTPConfig: make(map[string]remote.Config),
 		connAttempts:     make(map[string]*connAttemptInfo),
-		hub:              NewEventHub(),
 	}, nil
 }
 
-// emitEvent delivers an event to the Wails runtime (desktop) and/or the web hub.
+// emitEvent delivers an event to the frontend through the Wails runtime.
 func (a *App) emitEvent(name string, data any) {
 	if a == nil {
 		return
 	}
-	if a.hub != nil {
-		a.hub.Broadcast(name, data)
-	}
-	if !a.webMode && a.ctx != nil {
+	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, name, data)
 	}
 }
@@ -489,11 +481,6 @@ func (a *App) Shutdown(_ context.Context) {
 	if !a.cfg.SaveTabsExit {
 		if err := a.cfg.ClearSavedSession(); err != nil {
 			slog.Warn("shutdown: failed to clear saved session", "err", err)
-		}
-
-		// No session will reopen them, so web uploads are no longer needed.
-		for _, tab := range a.tabs {
-			removeUploadDir(tab.FilePath)
 		}
 	}
 }

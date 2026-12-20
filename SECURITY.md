@@ -47,7 +47,6 @@ local user is trusted. Key security measures include:
 | **SSH host keys** | Verified against OpenSSH `known_hosts`; TOFU on first connect with fingerprint confirmation |
 | **FTPS certificates** | Pinned in `~/.config/gofle/ftp_certs`; unknown certs require explicit trust |
 | **Temp files** | Remote logs streamed to `os.CreateTemp()` with `GoFLE-ssh-*.log` prefix; auto-deleted on tab close |
-| **Web mode (`-web`)** | Listens on `127.0.0.1` by default; random per-run access token (HttpOnly `SameSite=Strict` cookie or `Authorization: Bearer`); no CORS; same-origin check on requests and WebSocket; `Host` allow-list against DNS rebinding |
 | **No telemetry** | Zero network calls except explicit SSH/FTP connections initiated by user |
 | **No auto-update** | No background update checks or binary downloads |
 
@@ -55,7 +54,6 @@ local user is trusted. Key security measures include:
 
 - **Local user trust model**: Code running as your user can ask the OS credential store for the master key (most stores do not prompt for this) and decrypt stored credentials. With the OS store, a copy of `~/.config/gofle/` alone (backup, sync, another disk) no longer decrypts them; without it (`secret.key` fallback, or `GOFLE_KEYRING=off`), it does. Turn off "Remember passwords" or use SSH keys if that matters.
 - **No sandboxing**: The app runs with your user privileges; a compromised log file (e.g., malicious escape sequences) could theoretically exploit terminal parsing bugs in the frontend. We mitigate this by sanitizing output and using a webview renderer.
-- **Web mode is plain HTTP**: if you bind `-web` to a non-loopback address, the access token, credentials and log data cross the network unencrypted. Use it only on a trusted network, or put a TLS reverse proxy in front.
 - **WebView dependencies**: Linux uses WebKitGTK; Windows uses WebView2. Keep your OS updated for WebView security patches.
 
 ## Security-Related Configuration

@@ -1,7 +1,7 @@
 # Third-Party Licenses
 
 This document lists the open-source libraries and assets that are part of the
-**Go Fast Log Explorer (GoFLE)** programs: the desktop/web app (`GoFLE`) and the
+**Go Fast Log Explorer (GoFLE)** programs: the desktop app (`GoFLE`) and the
 CLI companion (`gofle`).
 
 Application license: **MIT** — see [LICENSE.md](LICENSE.md).
@@ -36,7 +36,6 @@ are not listed.
 | Module | Version | License | Used in | Purpose |
 |--------|---------|---------|---------|---------|
 | [github.com/wailsapp/wails/v2](https://github.com/wailsapp/wails) | v2.17.0 | MIT | GoFLE | Desktop shell: Go backend + WebView frontend |
-| [github.com/gorilla/websocket](https://github.com/gorilla/websocket) | v1.5.3 | BSD-2-Clause | GoFLE | WebSocket event stream of the web mode (`-web`) |
 | [github.com/zalando/go-keyring](https://github.com/zalando/go-keyring) | v0.2.9 | MIT | both | Master key for stored credentials in the OS credential store |
 | [github.com/jlaffaye/ftp](https://github.com/jlaffaye/ftp) | v0.2.4 | ISC | both | FTP/FTPS client for remote logs |
 | [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | v0.56.0 | BSD-3-Clause | both | SSH client; Argon2id (reads old stored credentials) |

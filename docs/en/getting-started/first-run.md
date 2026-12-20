@@ -47,31 +47,9 @@ Launch GoFLE for the first time and open a log file using the GUI or command lin
 
 Each argument opens in a separate tab.
 
-### Option 3: Web UI Mode
-
-```bash
-# Start HTTP server on 127.0.0.1:8080
-./GoFLE -web
-
-# Custom port
-./GoFLE -web 127.0.0.1:9090
-```
-
-Open the URL that GoFLE prints at startup, for example
-`http://127.0.0.1:8080/?token=…`. The token is random for each run; set
-`GOFLE_WEB_TOKEN` (16+ characters) to keep it stable. The browser keeps it in a
-cookie, so later visits need only `http://127.0.0.1:8080/`. Scripts send
-`Authorization: Bearer <token>`.
-
-The server listens on `127.0.0.1` by default. `-web :9090` or `-web 0.0.0.0:9090`
-opens it to the network over plain HTTP: the token and log data can be
-intercepted, so do this only on a trusted network.
-
-UI is identical to desktop app.
-
 ## Expected Result
 
-- GoFLE window opens (or browser tab for `-web`)
+- GoFLE window opens
 - Selected file(s) load in tabs
 - Status bar shows file name, size, line count
 - Follow button shows "Tail: ACTIVE" (new lines appear automatically)
@@ -98,7 +76,6 @@ UI is identical to desktop app.
 | Window opens but empty | No file opened | Use `Ctrl+O` or drag file |
 | "Failed to open file" | Permission denied | Check file read permissions |
 | Binary crashes on start | Missing system libs (Linux) | Install prerequisites from [Prerequisites](prerequisites.md) |
-| `-web` port already in use | Port 8080 occupied | Use `-web 127.0.0.1:9090` for different port |
 
 ## Related Information
 

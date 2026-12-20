@@ -7,7 +7,6 @@ import (
 	"embed"
 	"log/slog"
 	"os"
-	"strings"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -31,18 +30,6 @@ var appIcon []byte
 //go:generate wails generate module
 
 func main() {
-	// Web UI mode: identical frontend over HTTP+WebSocket.
-	// Usage: GoFLE -web [addr]   (default 127.0.0.1:8080, loopback only)
-	args := os.Args[1:]
-	for i, a := range args {
-		if a == "-web" || a == "--web" {
-			addr := defaultWebAddr
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				addr = args[i+1]
-			}
-			os.Exit(runWebServer(addr))
-		}
-	}
 	os.Exit(run())
 }
 
