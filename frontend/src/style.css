@@ -807,24 +807,8 @@ body.gofle-selecting * {
 .log-trace  { color: var(--log-trace); }
 .log-notice { color: var(--log-notice); }
 
-/* LogHighlighter token colors — color only, no bold weights. */
-.hl-date   { color: var(--text-muted); }
-.hl-ip     { color: #ff9d00; }
-.hl-url    { color: #58a6ff; text-decoration: underline; }
-.hl-json-key { color: #79c0ff; }
-.hl-http-2xx { color: #3fb950; }
-.hl-http-4xx { color: #f85149; }
-.hl-fatal  { color: var(--log-fatal); }
-.hl-error  { color: var(--log-error); }
-.hl-warn   { color: var(--log-warn); }
-.hl-info   { color: var(--log-info); }
-.hl-debug  { color: var(--log-debug); }
-.hl-trace  { color: var(--log-trace); }
-.hl-notice { color: var(--log-notice); }
-.hl-uuid   { color: #bc8cff; }
-.hl-hex    { color: #ff7b72; }
-.hl-metric { color: #56d4dd; }
-.hl-pid    { color: var(--text-muted); font-style: italic; }
+/* Marker after a line clipped to LogHighlighter.MAX_RENDER_CHARS. */
+.hl-truncated { color: var(--text-muted); font-style: italic; user-select: none; }
 
 /* Primary search hit — <mark> (single-query) and <span> (multi-term path). */
 mark.search-highlight,

@@ -57,7 +57,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Only visible rows block a frame; rows outside the view load in the
   background.
 
+### Removed
+
+- **Syntax colouring of log text in the desktop app.** Dates, IPs, URLs, JSON
+  keys, levels and other tokens are no longer coloured; search matches are
+  still highlighted. Rendering is faster, most on long lines. The TUI never
+  coloured log text.
+
 ### Fixed
+
+- **Window froze on files with multi-megabyte lines.** With word wrap on, a
+  line of 1 MB or more (for example in a `.jsonl` session log) blocked the UI
+  for minutes, also when such a tab was restored at startup. A row now shows
+  at most 64 KB of the line, followed by a `… +N MB` marker. Copy still copies
+  the full line.
 
 - **CLI no longer writes FTPS certificate pins into the SSH `known_hosts`.**
   The TUI, `gofle open`, `gofle ftp` and `gofle recent` pinned FTPS

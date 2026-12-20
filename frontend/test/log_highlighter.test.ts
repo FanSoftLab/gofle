@@ -52,3 +52,35 @@ describe('LogHighlighter XSS escaping', () => {
     }
   });
 });
+
+describe('LogHighlighter huge lines', () => {
+  it('clips a multi-MB line and appends a size marker', () => {
+    const line = '{"level":"ERROR","msg":"' + 'x'.repeat(3 * 1024 * 1024) + '"}';
+    const t0 = Date.now();
+    const out = LogHighlighter.highlightLine(line, 'ERROR');
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(out).toContain('class="hl-truncated"');
+    expect(out).toContain('MB</span>');
+    expect(out.length).toBeLessThan(LogHighlighter.MAX_RENDER_CHARS + 1000);
+    expect(out).toContain('<mark class="search-highlight">ERROR</mark>');
+    expect(LogHighlighter.isTruncated(line)).toBe(true);
+  });
+
+  it('clips in the multi-term path too', () => {
+    const line = 'warn ' + 'y'.repeat(200 * 1024);
+    const out = LogHighlighter.highlightLineMulti(line, [{ q: 'warn', cls: 'hl-a' }]);
+    expect(out.startsWith('<span class="hl-a">warn</span>')).toBe(true);
+    expect(out).toContain('KB</span>');
+  });
+
+  it('does not colour log syntax', () => {
+    const out = LogHighlighter.highlightLine('2026-12-18T10:00:00Z ERROR 10.0.0.1 {"key":1} 503 12ms');
+    expect(out).not.toContain('<span');
+    expect(out).toBe('2026-12-18T10:00:00Z ERROR 10.0.0.1 {&quot;key&quot;:1} 503 12ms');
+  });
+
+  it('keeps short lines unchanged', () => {
+    expect(LogHighlighter.isTruncated('short')).toBe(false);
+    expect(LogHighlighter.highlightLine('plain text')).not.toContain('hl-truncated');
+  });
+});

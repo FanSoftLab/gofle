@@ -1,48 +1,19 @@
-interface HighlighterRule {
-  name: string;
-  regex: RegExp;
-  className: string;
-}
-
-interface Token {
-  type: string;
-  value: string;
-}
-
 interface SearchSegment {
   text: string;
   isMatch: boolean;
 }
 
 /**
- * LogHighlighter — syntax + search highlighting for log lines.
+ * LogHighlighter — HTML for one log line: escaped text with search matches
+ * marked. Log text itself is not coloured.
  *
- * Performance notes (2026-10):
- * - tokenize() is the hot path. Results are cached by (text + search key) so
- *   re-renders / soft setTotalLines do not re-run 16 sticky regexes per visible
- *   line on every poll tick.
- * - Cache is bounded (LRU-ish via Map insertion order) to avoid unbounded growth
- *   when scrolling huge files.
+ * Results are cached by (text + search key), bounded (LRU-ish via Map
+ * insertion order) so scrolling huge files does not grow it without limit.
  */
 export class LogHighlighter {
-  private static readonly rules: HighlighterRule[] = [
-    { name: 'date', className: 'hl-date', regex: /\b(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)\b/y },
-    { name: 'ip', className: 'hl-ip', regex: /\b(?:\d{1,3}\.){3}\d{1,3}\b/y },
-    { name: 'url', className: 'hl-url', regex: /\b(https?:\/\/[^\s"']+)\b/y },
-    { name: 'jsonKey', className: 'hl-json-key', regex: /("[\w_\-]+")(?=\s*:)/y },
-    { name: 'http2xx', className: 'hl-http-2xx', regex: /\b(2\d{2})\b/y },
-    { name: 'http4xx', className: 'hl-http-4xx', regex: /\b([45]\d{2})\b/y },
-    { name: 'fatal', className: 'hl-fatal', regex: /\b(FATAL|CRITICAL|EMERGENCY)\b/yi },
-    { name: 'error', className: 'hl-error', regex: /\b(ERROR|ERR|FAIL|FAILURE|FAILED)\b/yi },
-    { name: 'warn', className: 'hl-warn', regex: /\b(WARN|WARNING|ALERT)\b/yi },
-    { name: 'info', className: 'hl-info', regex: /\b(INFO|INFORMATIONAL|NOTICE|NOTE|SUCCESS)\b/yi },
-    { name: 'debug', className: 'hl-debug', regex: /\b(DEBUG|DBG)\b/yi },
-    { name: 'trace', className: 'hl-trace', regex: /\b(TRACE)\b/yi },
-    { name: 'uuid', className: 'hl-uuid', regex: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/y },
-    { name: 'hex', className: 'hl-hex', regex: /#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?\b/y },
-    { name: 'metric', className: 'hl-metric', regex: /\b\d+(?:\.\d+)?\s?(?:ms|µs|us|ns|s|kb|mb|gb|tb|b|%|x)\b/yi },
-    { name: 'pid', className: 'hl-pid', regex: /\b(?:pid|tid)=(\d+)\b/yi },
-  ];
+  /** Rows show at most this many chars; the rest is replaced by a marker.
+   *  A wrapped multi-MB line makes WebKit layout freeze the window. */
+  public static readonly MAX_RENDER_CHARS = 64 * 1024;
 
   /** Bounded HTML cache: key = text + '\\0' + queryKey → highlighted HTML. */
   private static readonly htmlCache = new Map<string, string>();
@@ -92,13 +63,29 @@ export class LogHighlighter {
     this.htmlCache.clear();
   }
 
+  public static isTruncated(text: string): boolean {
+    return (text?.length ?? 0) > this.MAX_RENDER_CHARS;
+  }
+
+  /** Cut text to MAX_RENDER_CHARS; returns the visible part and the marker HTML. */
+  private static clip(text: string): { text: string; tail: string } {
+    if (!text || text.length <= this.MAX_RENDER_CHARS) return { text, tail: '' };
+    const hidden = text.length - this.MAX_RENDER_CHARS;
+    const size = hidden >= 1024 * 1024 ? `${(hidden / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(hidden / 1024)} KB`;
+    return {
+      text: text.slice(0, this.MAX_RENDER_CHARS),
+      tail: `<span class="hl-truncated">… +${size}</span>`,
+    };
+  }
+
   public static highlightLineMulti(
     text: string,
     terms: { q: string; cls: string; isRegex?: boolean }[],
   ): string {
-    text = this.sanitize(text);
+    const clipped = this.clip(text);
+    text = this.sanitize(clipped.text);
     const termKey = terms.map((t) => `${t.cls}:${t.isRegex ? 'r' : 's'}:${t.q}`).join('|');
-    const cacheKey = text + '\0m\0' + termKey;
+    const cacheKey = text + '\0m\0' + termKey + clipped.tail;
     const cached = this.cacheGet(cacheKey);
     if (cached !== undefined) return cached;
 
@@ -115,70 +102,23 @@ export class LogHighlighter {
         /* ignore bad regex */
       }
     }
+    html += clipped.tail;
     this.cacheSet(cacheKey, html);
     return html;
   }
 
   public static highlightLine(text: string, searchQuery?: string, isRegex?: boolean): string {
-    text = this.sanitize(text);
+    const clipped = this.clip(text);
+    text = this.sanitize(clipped.text);
     const q = searchQuery ?? '';
-    const cacheKey = text + '\0s\0' + (isRegex ? 'r:' : 's:') + q;
+    const cacheKey = text + '\0s\0' + (isRegex ? 'r:' : 's:') + q + clipped.tail;
     const cached = this.cacheGet(cacheKey);
     if (cached !== undefined) return cached;
 
-    const tokens = this.tokenize(text);
-    const searchRe = this.buildSearchRegex(searchQuery, isRegex);
-
-    let html = '';
-    for (const token of tokens) {
-      const className = this.rules.find((r) => r.name === token.type)?.className;
-      const inner = this.renderTokenValue(token.value, searchRe);
-      if (className && token.type !== 'text') {
-        html += `<span class="${className}">${inner}</span>`;
-      } else {
-        html += inner;
-      }
-    }
+    let html = this.renderText(text, this.buildSearchRegex(searchQuery, isRegex));
+    html += clipped.tail;
     this.cacheSet(cacheKey, html);
     return html;
-  }
-
-  private static tokenize(text: string): Token[] {
-    const tokens: Token[] = [];
-    let pos = 0;
-    let buffer = '';
-
-    const flush = () => {
-      if (buffer.length > 0) {
-        tokens.push({ type: 'text', value: buffer });
-        buffer = '';
-      }
-    };
-
-    while (pos < text.length) {
-      let best: { rule: HighlighterRule; length: number } | null = null;
-      for (const rule of this.rules) {
-        rule.regex.lastIndex = pos;
-        const m = rule.regex.exec(text);
-        if (m && m.index === pos) {
-          const len = m[0].length;
-          if (!best || len > best.length) {
-            best = { rule, length: len };
-          }
-        }
-      }
-
-      if (best) {
-        flush();
-        tokens.push({ type: best.rule.name, value: text.substr(pos, best.length) });
-        pos += best.length;
-      } else {
-        buffer += text[pos];
-        pos++;
-      }
-    }
-    flush();
-    return tokens;
   }
 
   private static buildSearchRegex(searchQuery?: string, isRegex?: boolean): RegExp | null {
@@ -212,7 +152,7 @@ export class LogHighlighter {
     return segments;
   }
 
-  private static renderTokenValue(value: string, searchRe: RegExp | null): string {
+  private static renderText(value: string, searchRe: RegExp | null): string {
     if (!searchRe) {
       return this.escapeHtml(value);
     }

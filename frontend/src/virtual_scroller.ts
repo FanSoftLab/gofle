@@ -355,8 +355,14 @@ export class VirtualScroller {
     if (!this.wordWrap) return this.lineHeight;
     const cw = Math.max(4, this.charWidthPx);
     const cols = Math.max(1, Math.floor(this.textWidthPx() / cw));
-    const parts = (content || '').split('\n');
+    // Only the clipped part is rendered (plus one row for the marker).
+    let text = content || '';
     let lines = 0;
+    if (LogHighlighter.isTruncated(text)) {
+      text = text.slice(0, LogHighlighter.MAX_RENDER_CHARS);
+      lines = 1;
+    }
+    const parts = text.split('\n');
     for (const p of parts) {
       lines += Math.max(1, Math.ceil(Math.max(1, p.length) / cols));
     }
@@ -1505,6 +1511,8 @@ export class VirtualScroller {
     for (const idx of indices) {
       const node = this.renderedNodes.get(idx);
       if (!node) continue;
+      // A clipped row shows only part of the line: copy the fetched full text.
+      if (LogHighlighter.isTruncated(this.rowRawContent.get(node) ?? '')) continue;
       const textEl = node.querySelector('.log-text') as HTMLElement | null;
       const domText = textEl?.textContent;
       if (domText != null && domText.length > 0) {
