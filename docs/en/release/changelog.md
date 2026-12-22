@@ -23,6 +23,9 @@ Complete history of user-visible changes for each GoFLE release.
   CLI archives and is released as `gofle-third-party-licenses.txt`.
   `scripts/collect-licenses.sh` writes it, and `scripts/release.sh` stops when it
   is out of date.
+- **LGPL notice for the Linux desktop app.** GTK, WebKitGTK and the other system
+  libraries it links to are listed in **Help → Licenses** with the LGPL 2.1 text.
+  Cascadia Code is now the unmodified file of the official release 2407.24.
 - **CLI companion (`gofle`).** A terminal companion that reuses the Go backend to
   open a log — local, or over `ssh://` / `ftp://` — in an interactive Bubbletea
   viewer. Commands: `gofle [target]`, `gofle version`, `gofle ssh [flags] <host>`,

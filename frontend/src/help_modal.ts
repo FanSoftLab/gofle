@@ -217,8 +217,8 @@ export class HelpModal {
       );
     });
     const [noteBefore, noteAfter] = lang === 'uk'
-      ? ['Сторонні компоненти, що входять у GoFLE. Повний перелік, разом із транзитивними залежностями Go, — у файлі ', ' у репозиторії проєкту.']
-      : ['Third-party components included in GoFLE. The full list, with the transitive Go dependencies, is in ', ' in the project repository.'];
+      ? ['Сторонні компоненти, що входять у GoFLE, і системні бібліотеки, які він використовує в Linux. Повний перелік, разом із транзитивними залежностями Go, — у файлі ', ' у репозиторії проєкту.']
+      : ['Third-party components included in GoFLE, and the system libraries it uses on Linux. The full list, with the transitive Go dependencies, is in ', ' in the project repository.'];
     const noteHtml = highlightQuery(noteBefore, q)
       + `<a href="${escapeHtml(LICENSES_URL)}" target="_blank" rel="noopener noreferrer">${highlightQuery('LICENSES.md', q)}</a>`
       + highlightQuery(noteAfter, q)

@@ -41,6 +41,7 @@ add "Cascadia Code font" "$assets/fonts/CascadiaCode-OFL.txt"
 add "Medeo Mono font" "$assets/fonts/MedeoMono-OFL.txt"
 add "Feather Icons" "$assets/icons/Feather-LICENSE.txt"
 add "Font Awesome Free (warning icon)" "$assets/icons/FontAwesomeFree-LICENSE.txt"
+add "GTK 3, GLib, WebKitGTK, libsoup, glibc (Linux, system libraries)" "$assets/linux-system-libraries.txt"
 
 go mod download
 for os in linux windows darwin; do

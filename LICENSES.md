@@ -123,7 +123,7 @@ not open source.
 |------|-------|---------|
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | `JetBrainsMono-Regular.woff2`, `JetBrainsMono-Cyrillic.woff2` | SIL Open Font License 1.1 |
 | [Fira Code](https://github.com/tonsky/FiraCode) | `FiraCode-Regular.woff2`, `FiraCode-Cyrillic.woff2` | SIL Open Font License 1.1 |
-| [Cascadia Code](https://github.com/microsoft/cascadia-code) | `CascadiaCode-Regular.woff2` | SIL Open Font License 1.1 |
+| [Cascadia Code](https://github.com/microsoft/cascadia-code) | `CascadiaCode-Regular.woff2` (unmodified, from `woff2/static/` of the official release 2407.24) | SIL Open Font License 1.1 |
 | [Medeo Mono](https://github.com/DNFDEVS/medeo-font) | `MedeoMonoVariable.woff2`, `MedeoMonoVariable-Italic.woff2` | SIL Open Font License 1.1 |
 
 Files are in `frontend/src/assets/fonts/` and are embedded in the build.
@@ -134,6 +134,32 @@ Files are in `frontend/src/assets/fonts/` and are embedded in the build.
 |-------|-------|---------|
 | [Feather Icons](https://github.com/feathericons/feather) (Copyright (c) 2013-2023 Cole Bemis) | Inline 24×24 SVG icons in `frontend/index.html` and `frontend/src/*.ts` | MIT |
 | [Font Awesome Free](https://fontawesome.com/license/free) "triangle-exclamation" (Copyright Fonticons, Inc.) | Warning icon next to "Auto-accept host key" in Settings | CC BY 4.0 |
+
+---
+
+## System libraries (Linux, not shipped)
+
+The Linux desktop app links dynamically to libraries of the system:
+
+| Library | License |
+|---------|---------|
+| [GTK 3](https://gitlab.gnome.org/GNOME/gtk) | LGPL-2.0-or-later |
+| [GLib](https://gitlab.gnome.org/GNOME/glib) | LGPL-2.1-or-later |
+| [WebKitGTK](https://webkitgtk.org/) | LGPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause |
+| [libsoup](https://gitlab.gnome.org/GNOME/libsoup) | LGPL-2.0-or-later |
+| [glibc](https://www.gnu.org/software/libc/) | LGPL-2.1-or-later |
+
+How GoFLE meets the LGPL 2.1 (section 6):
+
+- the notice and the license text are in the app and in every release
+  ([source](third_party/licenses/assets/linux-system-libraries.txt));
+- linking is dynamic, so the user can replace a library with a modified one;
+- the MIT license of GoFLE permits modification and reverse engineering.
+
+Keep the linking dynamic. A package that contains these libraries (AppImage,
+Flatpak without a shared runtime, a container image) must also offer their exact
+source code, include the license texts of everything added, and leave the
+libraries as separate files that can be replaced.
 
 ---
 
@@ -154,8 +180,8 @@ Used to build or test the frontend; none of their code is in the programs.
 ## License texts
 
 [`frontend/src/assets/third-party-licenses.txt`](frontend/src/assets/third-party-licenses.txt)
-has the full license texts of GoFLE, Go, every Go module above, the fonts and the
-icons. The desktop app includes it: **Help → Licenses → Full license texts**. It
+has the full license texts of GoFLE, Go, every Go module above, the fonts, the
+icons and the Linux system libraries. The desktop app includes it: **Help → Licenses → Full license texts**. It
 is also in each CLI archive and published next to the GUI binaries as
 `gofle-third-party-licenses.txt`.
 

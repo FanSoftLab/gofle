@@ -678,7 +678,8 @@ export type LicenseEntry = {
 
 // LICENSE_ENTRIES lists what ships inside GoFLE: the Go runtime, direct Go
 // dependencies, the platform modules behind the credential store and the
-// WebView, and the bundled fonts and icons. Build tools (Vite, TypeScript) are
+// WebView, and the bundled fonts and icons; plus the LGPL libraries of the
+// system that the Linux app links to, as LGPL section 6 requires a notice. Build tools (Vite, TypeScript) are
 // not shipped. Keep in step with LICENSES.md, which also lists the transitive
 // Go modules.
 export const LICENSE_ENTRIES: LicenseEntry[] = [
@@ -702,6 +703,7 @@ export const LICENSE_ENTRIES: LicenseEntry[] = [
   { name: 'Fira Code (font)', url: 'https://github.com/tonsky/FiraCode', license: 'OFL-1.1' },
   { name: 'Cascadia Code (font)', url: 'https://github.com/microsoft/cascadia-code', license: 'OFL-1.1' },
   { name: 'Medeo Mono (font)', url: 'https://github.com/DNFDEVS/medeo-font', license: 'OFL-1.1' },
+  { name: 'GTK 3, GLib, WebKitGTK, libsoup, glibc (Linux, system libraries)', url: 'https://webkitgtk.org/', license: 'LGPL-2.1+' },
   { name: 'Feather Icons', url: 'https://github.com/feathericons/feather', license: 'MIT' },
   { name: 'Font Awesome Free (warning icon)', url: 'https://fontawesome.com/license/free', license: 'CC-BY-4.0' },
 ];

@@ -9,6 +9,7 @@ shows in **Help → Licenses**.
 |------|---------|
 | `assets/fonts/` | SIL Open Font License 1.1 texts of the fonts in `frontend/src/assets/fonts/`, with each font's copyright notice |
 | `assets/icons/` | Feather Icons (MIT) and Font Awesome Free (license summary; the icon is CC BY 4.0) |
+| `assets/linux-system-libraries.txt` | Notice and LGPL 2.1 text for the libraries that the Linux desktop app takes from the system (GTK, WebKitGTK and others) |
 | `assets/go-localereader.txt` | License of a Go module that states it only in its README |
 
 ## Font Awesome attribution

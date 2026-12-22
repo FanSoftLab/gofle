@@ -38,7 +38,7 @@ func TestThirdPartyLicenses(t *testing.T) {
 		}
 	}
 
-	for _, s := range []string{"GoFLE contributors", "Go standard library", "Medeo Mono font", "Feather Icons"} {
+	for _, s := range []string{"GoFLE contributors", "Go standard library", "Medeo Mono font", "Feather Icons", "GNU LESSER GENERAL PUBLIC LICENSE"} {
 		if !strings.Contains(texts, s) {
 			t.Errorf("%q is missing in the license texts", s)
 		}
