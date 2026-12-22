@@ -3,7 +3,7 @@
 > **Content type**: Task — save, load, and manage named advanced filter combinations.
 > **Audience**: All users
 > **Prerequisites**: [Advanced Search](search-advanced.md) — filters configured
-> **Verified**: 2026-10-29 — tested GUI and CLI preset sharing
+> **Verified**: 2026-12-23 — matches source code
 
 ## Purpose
 
@@ -40,16 +40,11 @@ Save a combination of advanced search filters (Nearby, Levels, Time, Exclude, Ra
 3. Click **×** (delete) icon
 4. Confirm deletion
 
-### Share Presets (GUI ↔ CLI)
+### Desktop and CLI Presets
 
-Presets stored in `localStorage` (browser/webview) and `~/.config/gofle/search_presets.json` (shared).
-
-**Export from GUI**:
-1. Click **Presets** chip
-2. Click **Export** (if available) or use CLI
-
-**Import to GUI**:
-- Presets from `search_presets.json` load automatically on startup
+The two lists are separate. The desktop app keeps presets in the storage of its window
+(`localStorage` key `gofle.searchPresets`), the CLI in `search_presets.json` in the
+config directory. The desktop app has no export or import button.
 
 ### CLI Preset Management
 
@@ -57,7 +52,7 @@ Presets stored in `localStorage` (browser/webview) and `~/.config/gofle/search_p
 # List presets
 gofle presets list
 
-# Export presets (GUI-compatible JSON)
+# Export presets
 gofle presets export > my-presets.json
 gofle presets export my-presets.json
 
@@ -70,21 +65,28 @@ gofle presets import my-presets.json
 [
   {
     "name": "Production Errors",
-    "nearby": {"pattern": "UserService", "mode": "before", "window": 15},
-    "levels": ["ERROR"],
-    "time": {"from": "2026-10-01", "to": "2026-10-07"},
-    "exclude": {"patterns": ["healthcheck"], "asRegex": false},
-    "range": {"mode": "cursor_down"}
+    "filter": {
+      "levels": ["ERROR"],
+      "exclude_patterns": ["healthcheck"],
+      "nearby_query": "UserService",
+      "nearby_mode": "before",
+      "nearby_window": 15,
+      "time_from": "2026-10-01 00:00:00",
+      "time_to": "2026-10-07 23:59:59"
+    }
   }
 ]
 ```
+
+The import also reads the value of the desktop app's `localStorage` key
+`gofle.searchPresets`. The Range and Top settings of a desktop preset are not imported.
 
 ## Expected Result
 
 - Preset saved and appears in list
 - Loading preset restores all filter values
 - Search re-runs automatically
-- Presets persist across sessions (localStorage + config file)
+- Presets persist across sessions (each app keeps its own list)
 
 ## Verification
 
@@ -93,14 +95,13 @@ gofle presets import my-presets.json
 3. Clear all filters
 4. Load "Daily Errors"
 5. Confirm Levels, Time, Exclude restored
-6. Run CLI: `gofle presets list` — confirm preset listed
 
 ## Troubleshooting
 
 | Symptom | Cause | Resolution |
 |---------|-------|------------|
-| Preset not loading | Corrupted localStorage | Clear browser data or delete `search_presets.json` |
-| CLI doesn't see GUI presets | Different config directory | Check `~/.config/gofle/search_presets.json` exists |
+| Preset not loading | Damaged preset data | Delete the preset and save it again |
+| CLI doesn't see GUI presets | The lists are separate | Create the preset in the CLI viewer (key `P`) or import it from a file |
 | Import fails | Invalid JSON | Validate JSON syntax; use exported file as template |
 | Preset name conflict | Duplicate name | Delete old preset first or use different name |
 

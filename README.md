@@ -146,7 +146,7 @@ trust it is rejected as a possible MITM.
 
 `gofle_cli` opens local, `ssh://` and `ftp://` logs in a terminal viewer built
 with Bubbletea, or dumps a remote file to stdout. It shares recent files,
-presets, settings and the saved session with the GUI.
+settings and the saved session with the GUI.
 
 <div align="center">
 <img src="assets/gofle-2.png" alt="gofle_cli terminal viewer with search results" width="100%">
@@ -176,7 +176,7 @@ never reach shell history or the process list.
 | `gofle_cli recent open <n>` | Reopen entry `<n>`. |
 | `gofle_cli recent clear` | Clear the recent list. |
 | `gofle_cli presets` / `list` | List search presets. |
-| `gofle_cli presets import <file.json>` | Import presets in the GUI format. |
+| `gofle_cli presets import <file.json>` | Import presets from an export or from desktop presets. |
 | `gofle_cli presets export [file.json]` | Export presets to stdout or a file. |
 | `gofle_cli session show` | List tabs in the saved session. |
 | `gofle_cli session restore` | Open the saved session with all its tabs. |

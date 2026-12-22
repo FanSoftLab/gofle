@@ -9,23 +9,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// PresetsCmd manages shared search presets (search_presets.json).
+// PresetsCmd manages the CLI search presets (search_presets.json).
 var PresetsCmd = &cobra.Command{
 	Use:   "presets",
-	Short: "List or import search presets (shared with the desktop app)",
+	Short: "List, import or export search presets",
 	Args:  UsageArgs(cobra.MaximumNArgs(0)),
 	RunE:  runPresetsList,
 }
 
 var presetsImportCmd = &cobra.Command{
 	Use:   "import <file.json>",
-	Short: "Import presets from a GUI localStorage JSON export",
-	Long: `Import search presets from a JSON file in the desktop localStorage format:
+	Short: "Import presets from a JSON file",
+	Long: `Import search presets from a file made by "gofle presets export", or from the
+value of the desktop app's localStorage key gofle.searchPresets:
 
   [{"name":"errors","filter":{"exclude_patterns":["debug"],"nearby_query":"timeout",...}}]
+  [{"name":"errors","filter":{"exclude":["debug"],"nearbyQuery":"timeout",...}}]
 
-Presets are merged into ~/.config/gofle/search_presets.json (same store as the
-desktop app and the in-viewer P key). Existing names are replaced.`,
+Presets are merged into search_presets.json, which the in-viewer P key also
+uses. Existing names are replaced. The desktop Range and Top settings are not
+imported.`,
 	Args: UsageArgs(cobra.ExactArgs(1)),
 	RunE: runPresetsImport,
 }
@@ -39,9 +42,9 @@ var presetsListCmd = &cobra.Command{
 
 var presetsExportCmd = &cobra.Command{
 	Use:   "export [file.json]",
-	Short: "Export presets in GUI localStorage-compatible JSON",
-	Long: `Write search presets to a JSON file (or stdout) in the format used by the
-desktop app localStorage key gofle.searchPresets:
+	Short: "Export presets as JSON",
+	Long: `Write search presets to a JSON file (or stdout) that "gofle presets import"
+reads:
 
   [{"name":"…","filter":{…}}]
 

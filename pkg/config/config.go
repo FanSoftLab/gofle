@@ -7,6 +7,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -1664,11 +1665,17 @@ func (c *AppConfig) persistSearchPresets(presets []SearchPreset) error {
 	return nil
 }
 
-// ImportGUIPresets merges presets exported from the desktop localStorage format:
+// ImportGUIPresets merges presets in the format of `gofle presets export`
 //
 //	[{"name":"…","filter":{"exclude_patterns":[…],"nearby_query":"…",…}}]
 //
-// Unknown fields are ignored. Existing presets with the same name are replaced.
+// or of the desktop localStorage key gofle.searchPresets, which names the
+// filter fields as AdvFilterState in frontend/src/search_advanced.ts does:
+//
+//	[{"name":"…","filter":{"exclude":[…],"nearbyQuery":"…",…}}]
+//
+// Unknown fields are ignored, as are rangeMode, lastN and topMode, which a
+// SearchPreset cannot hold. Existing presets with the same name are replaced.
 func (c *AppConfig) ImportGUIPresets(raw []byte) (int, error) {
 	if c == nil {
 		return 0, fmt.Errorf("nil config")
@@ -1694,6 +1701,16 @@ func (c *AppConfig) ImportGUIPresets(raw []byte) (int, error) {
 			IsRegex         bool     `json:"is_regex"`
 			CaseSensitive   bool     `json:"case_sensitive"`
 			InvertMatch     bool     `json:"invert_match"`
+
+			// Desktop names; levels is the same in both formats.
+			GUIExclude      []string `json:"exclude"`
+			GUIExcludeRegex bool     `json:"excludeRegex"`
+			GUINearbyQuery  string   `json:"nearbyQuery"`
+			GUINearbyMode   string   `json:"nearbyMode"`
+			GUINearbyWindow int      `json:"nearbyWindow"`
+			GUITimeFrom     string   `json:"timeFrom"`
+			GUITimeTo       string   `json:"timeTo"`
+			GUITimeRequire  bool     `json:"timeRequire"`
 		} `json:"filter"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -1707,15 +1724,15 @@ func (c *AppConfig) ImportGUIPresets(raw []byte) (int, error) {
 		}
 		p := SearchPreset{
 			Name:            name,
-			ExcludePatterns: it.Filter.ExcludePatterns,
-			ExcludeIsRegex:  it.Filter.ExcludeIsRegex,
-			NearbyQuery:     it.Filter.NearbyQuery,
-			NearbyMode:      it.Filter.NearbyMode,
-			NearbyWindow:    it.Filter.NearbyWindow,
+			ExcludePatterns: slices.Concat(it.Filter.ExcludePatterns, it.Filter.GUIExclude),
+			ExcludeIsRegex:  it.Filter.ExcludeIsRegex || it.Filter.GUIExcludeRegex,
+			NearbyQuery:     cmp.Or(it.Filter.NearbyQuery, it.Filter.GUINearbyQuery),
+			NearbyMode:      cmp.Or(it.Filter.NearbyMode, it.Filter.GUINearbyMode),
+			NearbyWindow:    cmp.Or(it.Filter.NearbyWindow, it.Filter.GUINearbyWindow),
 			Levels:          it.Filter.Levels,
-			TimeFrom:        it.Filter.TimeFrom,
-			TimeTo:          it.Filter.TimeTo,
-			TimeRequire:     it.Filter.TimeRequire,
+			TimeFrom:        cmp.Or(it.Filter.TimeFrom, it.Filter.GUITimeFrom),
+			TimeTo:          cmp.Or(it.Filter.TimeTo, it.Filter.GUITimeTo),
+			TimeRequire:     it.Filter.TimeRequire || it.Filter.GUITimeRequire,
 			LineStart:       it.Filter.LineStart,
 			LineEnd:         it.Filter.LineEnd,
 			CtxBefore:       it.Filter.CtxBefore,

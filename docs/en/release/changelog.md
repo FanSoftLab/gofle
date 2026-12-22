@@ -112,6 +112,8 @@ Complete history of user-visible changes for each GoFLE release.
 - **Restored FTPS tabs did not find their trusted certificate**, and FTP
   without an explicit TLS mode used implicit instead of explicit TLS.
 - **Opening one file twice at the same moment created two tabs.**
+- **`gofle presets import` lost most filters of desktop presets.** Only the name
+  and the levels were kept.
 - **Highlighting of the second, Nearby and exclude patterns** could break the
   line when the pattern matched HTML markup such as `span` or `amp`.
 
