@@ -382,7 +382,7 @@ func TestGetFilteredLines(t *testing.T) {
 		FileName:     "app.log",
 		Indexer:      idx,
 		MatchedLines: []int64{0, 2, 4},
-		MatchSet:     map[int64]struct{}{0: {}, 2: {}, 4: {}},
+		Hits:         []int64{0, 2, 4},
 		AutoScroll:   true,
 	}
 

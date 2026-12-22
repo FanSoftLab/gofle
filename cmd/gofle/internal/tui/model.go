@@ -754,6 +754,16 @@ func (m model) followTick() (tea.Model, tea.Cmd) {
 		m.err = err
 	} else {
 		m.err = nil
+
+		if m.idx.TakeRebuiltFlag() {
+			cmd := m.restartAfterRotation()
+			if m.tailOn {
+				m.scrollToEnd()
+			}
+
+			return m, tea.Batch(tick(), cmd)
+		}
+
 		if n > 0 && (len(m.query) > 0 || m.hasAdvancedFilters() || m.secondaryQuery != "") {
 			m.extendSearch(prevTotal)
 		}
@@ -766,6 +776,32 @@ func (m model) followTick() (tea.Model, tea.Cmd) {
 	}
 
 	return m, tick()
+}
+
+// restartAfterRotation drops everything that refers to lines of the old file and
+// runs the current search again over the new one.
+func (m *model) restartAfterRotation() tea.Cmd {
+	m.matches, m.primaryMatches, m.primaryKey = nil, nil, ""
+	m.matchCursor, m.top, m.topWrap = 0, 0, 0
+
+	// startSearchCmd reads the inputs, which may hold a query still being typed.
+	query, secondary := m.searchInput.Value(), m.secondaryInput.Value()
+	m.searchInput.SetValue(m.query)
+	m.secondaryInput.SetValue(m.secondaryQuery)
+	cmd := m.startSearchCmd()
+	m.searchInput.SetValue(query)
+	m.secondaryInput.SetValue(secondary)
+
+	return cmd
+}
+
+// truncatedNote is the status suffix for a compressed log that was cut.
+func truncatedNote(idx *indexer.FileIndexer) string {
+	if idx == nil || !idx.Truncated() {
+		return ""
+	}
+
+	return fmt.Sprintf(" · WARNING: only the first %d GB were unpacked", indexer.MaxDecompressedSize>>30)
 }
 
 // extendSearch scans the lines appended since prevTotal and appends their

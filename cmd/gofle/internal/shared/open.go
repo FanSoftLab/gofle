@@ -49,7 +49,7 @@ func ResolveTarget(ctx context.Context, target string, c *config.AppConfig) (idx
 		return resolveSSH(ctx, target, c)
 	}
 
-	indexPath, gzCleanup, gerr := indexer.EnsureDecompressed(target)
+	indexPath, truncated, gzCleanup, gerr := indexer.EnsureDecompressed(target)
 	if gerr != nil {
 		return nil, nil, nil, fmt.Errorf("failed to open local file %q: %w", target, gerr)
 	}
@@ -59,6 +59,8 @@ func ResolveTarget(ctx context.Context, target string, c *config.AppConfig) (idx
 		gzCleanup()
 		return nil, nil, nil, fmt.Errorf("failed to open local file %q: %w", target, err)
 	}
+
+	idx.SetTruncated(truncated)
 
 	cleanup = func() {
 		_ = idx.Close()

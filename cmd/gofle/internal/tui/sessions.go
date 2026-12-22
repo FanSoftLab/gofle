@@ -315,7 +315,7 @@ func (m *model) openInNewTab(target string) error {
 	newSess.target = target
 	m.sessions = append(m.sessions, newSess)
 	m.activeSession = len(m.sessions) - 1
-	m.status = fmt.Sprintf("new tab %d · %s", m.activeSession+1, sessionLabel(newSess))
+	m.status = fmt.Sprintf("new tab %d · %s", m.activeSession+1, sessionLabel(newSess)) + truncatedNote(idx)
 	return nil
 }
 

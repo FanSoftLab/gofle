@@ -320,5 +320,6 @@
   "tooltip_settings": "Settings",
   "history_delete_item": "Delete item",
   "history_clear_all": "Clear all history",
+  "file_truncated": "{file}: only the first {limit} GB were unpacked. The end of the log is not shown.",
   "btn_cancel": "Cancel"
 }

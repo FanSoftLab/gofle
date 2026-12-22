@@ -114,14 +114,37 @@ func parseSecretKeyData(data []byte) string {
 	return k
 }
 
-// writePrivateFile writes data with mode 0600. os.WriteFile keeps the mode of
-// an existing file, so the mode is set explicitly as well.
+// writePrivateFile replaces path with data, mode 0600, through a temp file and
+// a rename: a crash or a full disk leaves the old file intact, which matters
+// most for secret.key. A symlinked config file keeps its link.
 func writePrivateFile(path string, data []byte) error {
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp") // created 0600
+	if err != nil {
 		return err
 	}
 
-	return os.Chmod(path, 0o600)
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync()
+	}
+
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+
+	return err
 }
 
 // tightenConfigPermissions sets the config dir to 0700 and its regular files

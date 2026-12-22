@@ -84,3 +84,28 @@ describe('LogHighlighter huge lines', () => {
     expect(LogHighlighter.highlightLine('plain text')).not.toContain('hl-truncated');
   });
 });
+
+describe('LogHighlighter multi-term marks', () => {
+  const multi = (text: string, ...terms: [string, string, boolean?][]) =>
+    LogHighlighter.highlightLineMulti(text, terms.map(([q, cls, isRegex]) => ({ q, cls, isRegex })));
+
+  it('matches the log text, not the generated markup', () => {
+    expect(multi('a & b span', ['a', 'x'], ['span', 'y'], ['amp', 'z'])).toBe(
+      '<span class="x">a</span> &amp; b <span class="y">span</span>',
+    );
+  });
+
+  it('matches characters that are escaped in HTML', () => {
+    expect(multi('x <b> y', ['<b>', 'x'])).toBe('x <span class="x">&lt;b&gt;</span> y');
+  });
+
+  it('cuts an earlier term where a later one overlaps it', () => {
+    expect(multi('abcdef', ['abcdef', 'x'], ['cd', 'y'])).toBe(
+      '<span class="x">ab</span><span class="y">cd</span><span class="x">ef</span>',
+    );
+  });
+
+  it('ignores empty regex matches and invalid regexes', () => {
+    expect(multi('abc', ['z*', 'x', true], ['(', 'y', true])).toBe('abc');
+  });
+});

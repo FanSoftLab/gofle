@@ -59,9 +59,9 @@ Document the JSON configuration files used by GoFLE for persistence.
   "ssh_timeout": 15,
   "stall_timeout": 30,
   "auto_accept_host_key": false,
-  "conn_max_attempts": 3,
-  "conn_window": 10,
-  "conn_lockout": 15,
+  "conn_max_attempts": 20,
+  "conn_attempt_window_min": 5,
+  "conn_lockout_min": 1,
   "secret_key": "base64-encoded-32-byte-key"
 }
 ```
@@ -98,8 +98,8 @@ Document the JSON configuration files used by GoFLE for persistence.
 | `auto_accept_host_key` | bool | Auto-trust unknown keys (dangerous) |
 | `remember_passwords` | bool | Store passwords/key passphrases (default `true`; `false` deletes stored ones) |
 | `conn_max_attempts` | int | Failed attempt limit per host |
-| `conn_window` | int | Attempt counting window (minutes) |
-| `conn_lockout` | int | Lockout duration (minutes) |
+| `conn_attempt_window_min` | int | Attempt counting window (minutes) |
+| `conn_lockout_min` | int | Lockout duration (minutes) |
 
 ---
 

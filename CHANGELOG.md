@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Any readable log can be opened,** for example from `/opt` or `/mnt`. Before,
+  only the home, current, temporary and `/var/log` directories worked.
+  Directories, devices and pipes are refused.
 - **Smaller line index.** Line offsets are stored in blocks of 64 lines with
   2- or 4-byte deltas: about 2.2 bytes per line for typical logs instead of 8
   (100M lines: ~220 MB instead of ~800 MB). Lines longer than ~1 KiB cost
@@ -57,6 +60,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Only visible rows block a frame; rows outside the view load in the
   background.
 
+- **Faster search with many matches in the desktop app.** Results are no longer
+  copied several times, and progress events are limited to ten per second.
+  Changing only filters or the AND pattern reuses the previous scan.
+- **ERROR/WARN counters appear at once.** The first count reads the totals
+  collected during indexing instead of the whole file.
+
 ### Removed
 
 - **Web mode (`-web`).** GoFLE no longer runs as an HTTP + WebSocket server
@@ -68,6 +77,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coloured log text.
 
 ### Fixed
+
+- **Remote logs over 100 MB could be corrupted.** Parallel SSH and FTP
+  downloads wrote to the wrong places in the local copy, and FTP could crash.
+  Every part is now checked; if one is incomplete, the file is downloaded again
+  in one stream.
+- **Live tail stopped when logrotate renamed the log.** Local tabs now switch to
+  the new file as soon as it has content, in the desktop app and the TUI. The
+  TUI also repeats the search after a rotation instead of keeping old matches.
+- **Large `.gz` logs were cut at 10 GB without notice.** The desktop app and the
+  TUI now warn that the end of the log is missing.
+- **FTP logs appeared twice.** The live tail started from the beginning of the
+  file and appended a second copy.
+- **Live tail did not recover from a dropped connection.** SSH and FTP tabs now
+  reconnect. They stop if the host key or certificate changed or the server
+  rejects the login.
+- **Saving a log over itself erased it.** The desktop app and the TUI now
+  refuse to export to the file being viewed. An export also stops with an error
+  if the log is rotated meanwhile, instead of mixing old and new lines.
+- **"OR" search worked as "AND" in the desktop app.** A search with only the
+  second pattern filled in now works too.
+- **New lines in a tailed log ignored filters.** Exclude, level, time, Nearby,
+  line range and context now apply to appended lines, also after a rotation.
+- **ERROR/WARN counters were wrong in growing logs** longer than 1000 lines.
+- **Browsing remote directories could lock the host out.** Only failed
+  connections count towards the limit now.
+- **Restored FTPS tabs did not find their trusted certificate**, and FTP
+  without an explicit TLS mode used implicit instead of explicit TLS.
+- **Opening one file twice at the same moment created two tabs.**
+- **Highlighting of the second, Nearby and exclude patterns** could break the
+  line when the pattern matched HTML markup such as `span` or `amp`.
 
 - **Window froze on files with multi-megabyte lines.** With word wrap on, a
   line of 1 MB or more (for example in a `.jsonl` session log) blocked the UI
@@ -115,6 +154,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wrapped row.
 
 ### Security
+
+- **Settings and the secret key are written atomically.** A crash or a full disk
+  can no longer leave a truncated `secret.key`, settings or recent list.
+- **Remote directory browsing is tied to the login.** Switching the user on the
+  same host no longer reuses the previous user's connection. Directory names
+  that look like `find` options are no longer passed to it as options.
+- **Local copies of remote logs are removed on exit**, also when the connection
+  does not close in time.
+- **Go 1.27.5**, which fixes GO-2026-7052 (`net/http`) and GO-2026-7038
+  (`encoding/json`).
 
 - **Help window links open in the system browser.** Links on the Licenses page
   had no handler, so a click could load a third-party page inside the app

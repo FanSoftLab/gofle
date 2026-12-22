@@ -73,7 +73,7 @@ func TestEnsureDecompressedGzip(t *testing.T) {
 	content := "line one\nline two with ERROR\n"
 	path := writeGzFixture(t, content)
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestEnsureDecompressedTarGz(t *testing.T) {
 	}
 	path := writeTarGzFixture(t, files, "app.tar.gz")
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestEnsureDecompressedTgz(t *testing.T) {
 	}
 	path := writeTarGzFixture(t, files, "app.tgz")
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestEnsureDecompressedTarGzNoLogExtension(t *testing.T) {
 	}
 	path := writeTarGzFixture(t, files, "app.tar.gz")
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestEnsureDecompressedTarGzSingleFile(t *testing.T) {
 	}
 	path := writeTarGzFixture(t, files, "app.tar.gz")
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestEnsureDecompressedTarGzNestedPaths(t *testing.T) {
 	}
 	path := writeTarGzFixture(t, files, "app.tar.gz")
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestEnsureDecompressedTarGzNestedPaths(t *testing.T) {
 func TestEnsureDecompressedTarGzEmptyArchive(t *testing.T) {
 	path := writeTarGzFixture(t, map[string]string{}, "app.tar.gz")
 
-	_, _, err := EnsureDecompressed(path)
+	_, _, _, err := EnsureDecompressed(path)
 	if err == nil {
 		t.Fatal("expected error for empty tar archive")
 	}
@@ -258,7 +258,7 @@ func TestEnsureDecompressedTarGzPathTraversal(t *testing.T) {
 	}
 	path := writeTarGzFixture(t, files, "app.tar.gz")
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestEnsureDecompressedPassthrough(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestEnsureDecompressedTarGzWithDirs(t *testing.T) {
 	}
 	path := writeTarGzFixture(t, files, "app.tar.gz")
 
-	indexed, cleanup, err := EnsureDecompressed(path)
+	indexed, _, cleanup, err := EnsureDecompressed(path)
 	if err != nil {
 		t.Fatalf("EnsureDecompressed: %v", err)
 	}

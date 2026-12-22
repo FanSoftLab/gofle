@@ -105,7 +105,7 @@ func BenchmarkEnsureDecompressedTarGz(b *testing.B) {
 		b.ReportAllocs()
 
 		for b.Loop() {
-			indexed, cleanup, err := EnsureDecompressed(path)
+			indexed, _, cleanup, err := EnsureDecompressed(path)
 			if err != nil {
 				b.Fatal(err)
 			}

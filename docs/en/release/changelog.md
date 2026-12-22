@@ -3,7 +3,7 @@
 > **Content type**: Release documentation — user-visible changes per version.
 > **Format**: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > **Versioning**: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-> **Verified**: 2026-12-18 — matches repository `CHANGELOG.md`
+> **Verified**: 2026-12-22 — matches repository `CHANGELOG.md`
 
 ## Purpose
 
@@ -46,6 +46,9 @@ Complete history of user-visible changes for each GoFLE release.
 
 ### Changed
 
+- **Any readable log can be opened,** for example from `/opt` or `/mnt`. Before,
+  only the home, current, temporary and `/var/log` directories worked.
+  Directories, devices and pipes are refused.
 - **Smaller line index.** Line offsets are stored in blocks of 64 lines with
   2- or 4-byte deltas: about 2.2 bytes per line for typical logs instead of 8
   (100M lines: ~220 MB instead of ~800 MB). Lines longer than ~1 KiB cost
@@ -64,7 +67,59 @@ Complete history of user-visible changes for each GoFLE release.
   Only visible rows block a frame; rows outside the view load in the
   background.
 
+- **Faster search with many matches in the desktop app.** Results are no longer
+  copied several times, and progress events are limited to ten per second.
+  Changing only filters or the AND pattern reuses the previous scan.
+- **ERROR/WARN counters appear at once.** The first count reads the totals
+  collected during indexing instead of the whole file.
+
+### Removed
+
+- **Web mode (`-web`).** GoFLE no longer runs as an HTTP + WebSocket server
+  for a browser. Use the desktop app or the CLI companion (`gofle`).
+  `GOFLE_WEB_TOKEN` is ignored.
+- **Syntax colouring of log text in the desktop app.** Dates, IPs, URLs, JSON
+  keys, levels and other tokens are no longer coloured; search matches are
+  still highlighted. Rendering is faster, most on long lines. The TUI never
+  coloured log text.
+
 ### Fixed
+
+- **Remote logs over 100 MB could be corrupted.** Parallel SSH and FTP
+  downloads wrote to the wrong places in the local copy, and FTP could crash.
+  Every part is now checked; if one is incomplete, the file is downloaded again
+  in one stream.
+- **Live tail stopped when logrotate renamed the log.** Local tabs now switch to
+  the new file as soon as it has content, in the desktop app and the TUI. The
+  TUI also repeats the search after a rotation instead of keeping old matches.
+- **Large `.gz` logs were cut at 10 GB without notice.** The desktop app and the
+  TUI now warn that the end of the log is missing.
+- **FTP logs appeared twice.** The live tail started from the beginning of the
+  file and appended a second copy.
+- **Live tail did not recover from a dropped connection.** SSH and FTP tabs now
+  reconnect. They stop if the host key or certificate changed or the server
+  rejects the login.
+- **Saving a log over itself erased it.** The desktop app and the TUI now
+  refuse to export to the file being viewed. An export also stops with an error
+  if the log is rotated meanwhile, instead of mixing old and new lines.
+- **"OR" search worked as "AND" in the desktop app.** A search with only the
+  second pattern filled in now works too.
+- **New lines in a tailed log ignored filters.** Exclude, level, time, Nearby,
+  line range and context now apply to appended lines, also after a rotation.
+- **ERROR/WARN counters were wrong in growing logs** longer than 1000 lines.
+- **Browsing remote directories could lock the host out.** Only failed
+  connections count towards the limit now.
+- **Restored FTPS tabs did not find their trusted certificate**, and FTP
+  without an explicit TLS mode used implicit instead of explicit TLS.
+- **Opening one file twice at the same moment created two tabs.**
+- **Highlighting of the second, Nearby and exclude patterns** could break the
+  line when the pattern matched HTML markup such as `span` or `amp`.
+
+- **Window froze on files with multi-megabyte lines.** With word wrap on, a
+  line of 1 MB or more (for example in a `.jsonl` session log) blocked the UI
+  for minutes, also when such a tab was restored at startup. A row now shows
+  at most 64 KB of the line, followed by a `… +N MB` marker. Copy still copies
+  the full line.
 
 - **CLI no longer writes FTPS certificate pins into the SSH `known_hosts`.**
   The TUI, `gofle open`, `gofle ftp` and `gofle recent` pinned FTPS
@@ -75,6 +130,13 @@ Complete history of user-visible changes for each GoFLE release.
 - **TUI asks to trust an unknown FTPS certificate** instead of failing the
   connection, and `gofle open ftp://…` asks too. The trust prompt is now also
   shown while browsing a remote directory (it was answered blind before).
+- **Help → Licenses was out of date.** It now lists what ships in GoFLE (Go
+  runtime, credential-store and WebView modules, Medeo Mono, Feather and Font
+  Awesome icons) and no longer lists build tools. Search highlighting in the
+  help window no longer breaks on queries such as `amp` or `lt`.
+- **CLI viewer: trusting an unknown SSH host while opening a file looped.**
+  Pressing `y` re-ran the open without saving the key, so the prompt came back.
+  The key is now saved first.
 - **SSH/FTP connection rate limiting bug.** The first failed connection attempt incorrectly triggered an immediate 5-minute lockout due to `lockedUntil` being set unconditionally in `recordConnFailure`. Now lockout only occurs after the configured number of failed attempts (default 20).
 - **Default rate limit values increased** to be less aggressive for normal use: max attempts 5→20, window 15→5 min, lockout 5→1 min.
 - **Jump to a selected search result with word wrap on.** In the terminal
@@ -99,6 +161,16 @@ Complete history of user-visible changes for each GoFLE release.
   wrapped row.
 
 ### Security
+
+- **Settings and the secret key are written atomically.** A crash or a full disk
+  can no longer leave a truncated `secret.key`, settings or recent list.
+- **Remote directory browsing is tied to the login.** Switching the user on the
+  same host no longer reuses the previous user's connection. Directory names
+  that look like `find` options are no longer passed to it as options.
+- **Local copies of remote logs are removed on exit**, also when the connection
+  does not close in time.
+- **Go 1.27.5**, which fixes GO-2026-7052 (`net/http`) and GO-2026-7038
+  (`encoding/json`).
 
 - **Help window links open in the system browser.** Links on the Licenses page
   had no handler, so a click could load a third-party page inside the app

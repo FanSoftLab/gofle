@@ -13,7 +13,8 @@ Open one or more local log files using the GUI, command line, drag-and-drop, or 
 
 - GoFLE installed and running
 - Read access to target log file(s)
-- File size: any (tested up to 10+ GB)
+- File size: any (tested up to 10+ GB); a compressed log is unpacked up to 10 GB
+- Location: any directory. Only regular files open, not directories, devices or pipes
 
 ## Procedure
 
@@ -55,6 +56,13 @@ Open one or more local log files using the GUI, command line, drag-and-drop, or 
 2. Select the **Local** tab.
 3. Double-click a file or select and click **Open**.
 
+### Compressed Logs
+
+A `.gz` log is unpacked to a temporary file, which is deleted when the tab closes.
+From a `.tar.gz` or `.tgz` archive GoFLE opens one file: the first `.log`, otherwise
+the largest one. If the log is longer than 10 GB, only the first 10 GB are shown and
+GoFLE warns that the end is missing.
+
 ## Expected Result
 
 - New tab created for each file
@@ -76,6 +84,8 @@ Open one or more local log files using the GUI, command line, drag-and-drop, or 
 |---------|-------|------------|
 | "Permission denied" | No read access | Run `chmod +r /path/to/file` or use `sudo` |
 | File opens but empty | Binary file or encoding | GoFLE reads as UTF-8; binary files show replacement chars |
+| "not a regular file" | The path is a directory, device or pipe | Choose a log file |
+| Last line is missing | It has no line break yet | The line appears once the program writes the line break |
 | Tab opens then closes | File removed during index | Ensure file exists and is stable |
 | Drag-and-drop not working | Wayland/permissions | Use `Ctrl+O` instead |
 

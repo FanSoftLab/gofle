@@ -63,7 +63,7 @@ type RegexValidationResult struct {
 	ErrorMessage string `json:"error_message"`
 }
 
-// TabState is the in-memory state of one open tab (local or SSH): its indexer, searcher, matched-line set, and live-tail bookkeeping (searchGen, pollSkip).
+// TabState is the in-memory state of one open tab (local or SSH): its indexer, searcher, matched lines, and live-tail bookkeeping (searchGen, pollSkip).
 type TabState struct {
 	ID       string
 	FilePath string
@@ -73,18 +73,15 @@ type TabState struct {
 	gzCleanup    func()
 	Indexer      *indexer.FileIndexer
 	Searcher     *search.SearchEngine
-	MatchedLines []int64
-	MatchSet     map[int64]struct{} // true search hits (before context expand)
-	// PrimaryMatches is the last full-file (primary) result before SecondaryQuery
-	// was applied. Used to refine the AND-filter in O(matches) via FilterLines
-	// instead of rescanning the whole file.
-	PrimaryMatches []int64
-	AutoScroll     bool
-	LastSearchOpts search.SearchOptions
-	// searchCancel cancels an in-flight SearchLines for this tab when the user
-	// types a new query (debounce fires again). Guarded by searchCancelMu.
+	MatchedLines []int64 // rows of the result pane
+	// Hits marks the true hits among MatchedLines when context lines are shown;
+	// nil means that every row is a hit.
+	Hits       []int64
+	AutoScroll bool
+	// result is the current search; MatchedLines and Hits are views of it. Guarded by mu.
+	result searchResult
+	// searchCancel cancels this tab's in-flight search. Guarded by mu.
 	searchCancel     context.CancelFunc
-	searchCancelMu   sync.Mutex
 	IsSSH            bool
 	IsFTP            bool
 	TempFile         string
@@ -96,8 +93,10 @@ type TabState struct {
 	// first failure can be surfaced (event + log) without spamming on every
 	// 500 ms tick afterwards. Guarded by t.mu.
 	pollFailures int
-	// searchGen is bumped on every UI-initiated search so the live-tail poll
-	// can detect (and discard) stale appends that raced a newer full search.
+	// searchFailures does the same for the tail search. Guarded by mu.
+	searchFailures int
+	// searchGen is bumped on every UI-initiated search so that an older search
+	// or a live-tail update does not overwrite a newer result.
 	searchGen int64
 	// pollSkip counts ticker ticks to skip before polling this tab again. It
 	// implements adaptive backoff (O3): an idle tab (no new lines) is polled
@@ -166,6 +165,8 @@ type App struct {
 	// ftpInflight collapses concurrent ftp opens of the SAME remote target into
 	// one connection, exactly like sshInflight does for ssh.
 	ftpInflight singleflight.Group
+	// fileInflight does the same for local files.
+	fileInflight singleflight.Group
 	// connAttempts tracks failed connection attempts per host for rate limiting.
 	// Key is "host:port", value is attempt info.
 	connAttemptsMu sync.Mutex
@@ -354,9 +355,35 @@ func (a *App) autoAcceptHostKey() bool {
 	return a.cfg.AutoAcceptHostKey
 }
 
-// checkConnRateLimit checks if a connection to the given host:port is allowed.
-// Returns an error if rate limited, otherwise returns nil and records the attempt start.
+// checkConnRateLimit returns an error while host:port is locked out. It counts
+// nothing: only recordConnFailure does, so normal use never locks a host.
 func (a *App) checkConnRateLimit(host string, port int) error {
+	key := fmt.Sprintf("%s:%d", host, port)
+
+	a.connAttemptsMu.Lock()
+	defer a.connAttemptsMu.Unlock()
+
+	if info, ok := a.connAttempts[key]; ok && time.Now().Before(info.lockedUntil) {
+		return fmt.Errorf("too many failed connection attempts to %s: try again after %v",
+			key, time.Until(info.lockedUntil).Round(time.Second))
+	}
+
+	return nil
+}
+
+// recordConnError counts err as a failed attempt. An unknown host key or
+// certificate is a question for the user, not a failure.
+func (a *App) recordConnError(host string, port int, err error) {
+	_, unknownKey := errors.AsType[*ssh.HostKeyUnknownError](err)
+	_, unknownCert := errors.AsType[*ftp.CertUnknownError](err)
+
+	if err != nil && !unknownKey && !unknownCert && !errors.Is(err, context.Canceled) {
+		a.recordConnFailure(host, port)
+	}
+}
+
+// recordConnFailure records a failed connection attempt for rate limiting.
+func (a *App) recordConnFailure(host string, port int) {
 	maxAttempts, window, lockout := a.connLimitParams()
 	key := fmt.Sprintf("%s:%d", host, port)
 	now := time.Now()
@@ -364,62 +391,18 @@ func (a *App) checkConnRateLimit(host string, port int) error {
 	a.connAttemptsMu.Lock()
 	defer a.connAttemptsMu.Unlock()
 
-	info, exists := a.connAttempts[key]
-	if !exists {
-		a.connAttempts[key] = &connAttemptInfo{
-			count:       1,
-			lastAttempt: now,
-		}
-		return nil
-	}
+	info := a.connAttempts[key]
+	lockExpired := info != nil && !info.lockedUntil.IsZero() && now.After(info.lockedUntil)
 
-	// Check if locked out
-	if now.Before(info.lockedUntil) {
-		return fmt.Errorf("connection to %s rate limited: try again after %v",
-			key, time.Until(info.lockedUntil).Round(time.Second))
-	}
-
-	// Reset count if outside the window
-	if now.Sub(info.lastAttempt) > window {
-		info.count = 1
-		info.lastAttempt = now
-		return nil
-	}
-
-	// Increment count
-	info.count++
-	info.lastAttempt = now
-
-	if info.count > maxAttempts {
-		info.lockedUntil = now.Add(lockout)
-		return fmt.Errorf("too many failed connection attempts to %s: locked for %v",
-			key, lockout)
-	}
-
-	return nil
-}
-
-// recordConnFailure records a failed connection attempt for rate limiting.
-func (a *App) recordConnFailure(host string, port int) {
-	maxAttempts, _, lockout := a.connLimitParams()
-	key := fmt.Sprintf("%s:%d", host, port)
-	now := time.Now()
-
-	a.connAttemptsMu.Lock()
-	defer a.connAttemptsMu.Unlock()
-
-	info, exists := a.connAttempts[key]
-	if !exists {
-		a.connAttempts[key] = &connAttemptInfo{
-			count:       1,
-			lastAttempt: now,
-		}
-		return
+	if info == nil || lockExpired || now.Sub(info.lastAttempt) > window {
+		info = &connAttemptInfo{}
+		a.connAttempts[key] = info
 	}
 
 	info.count++
 	info.lastAttempt = now
-	if info.count > maxAttempts {
+
+	if info.count >= maxAttempts {
 		info.lockedUntil = now.Add(lockout)
 	}
 }
@@ -435,7 +418,7 @@ func (a *App) recordConnSuccess(host string, port int) {
 }
 
 // Shutdown is the Wails lifecycle hook: it stops the tail poller (idempotent via
-// sync.Once), closes every tab's indexer and SSH streamer, and clears the saved
+// sync.Once), closes every tab's indexer and remote streamer, and clears the saved
 // session when "save tabs on exit" is disabled. It does not overwrite the
 // frontend-owned session snapshot.
 func (a *App) Shutdown(_ context.Context) {
@@ -447,11 +430,19 @@ func (a *App) Shutdown(_ context.Context) {
 		a.ticker.Stop()
 	}
 
+	var (
+		streamers []remote.Streamer
+		tempFiles []string
+	)
+
 	a.mu.Lock()
-	defer a.mu.Unlock()
 
 	for _, tab := range a.tabs {
 		tab.mu.Lock()
+
+		if tab.searchCancel != nil {
+			tab.searchCancel()
+		}
 
 		if err := tab.Indexer.Close(); err != nil {
 			slog.Warn("shutdown: failed to close indexer", "tab_id", tab.ID, "err", err)
@@ -459,28 +450,84 @@ func (a *App) Shutdown(_ context.Context) {
 
 		if tab.gzCleanup != nil {
 			tab.gzCleanup()
+			tab.gzCleanup = nil
 		}
 
 		if tab.SSHStreamer != nil {
-			// Close asynchronously: a stuck SSH tail can make Streamer.Close block
-			// up to its close timeout, which must not freeze app shutdown while
-			// holding the tab/app locks.
-			s := tab.SSHStreamer
+			streamers = append(streamers, tab.SSHStreamer)
 			tab.SSHStreamer = nil
+		}
 
-			closeRemoteStreamerAsync(s)
+		if tab.FTPStreamer != nil {
+			streamers = append(streamers, tab.FTPStreamer)
+			tab.FTPStreamer = nil
+		}
+
+		if tab.TempFile != "" {
+			tempFiles = append(tempFiles, tab.TempFile)
 		}
 
 		tab.mu.Unlock()
 	}
 
+	lister := a.sshBrowseLister
+	a.sshBrowseLister = nil
+	a.mu.Unlock()
+
+	if lister != nil {
+		go func() { _ = lister.Close() }()
+	}
+
+	// Without the locks: a dead connection can take seconds to close.
+	closeRemotes(streamers, tempFiles)
+
 	// The frontend owns the session snapshot (order, groups, collapsed state) and
 	// persists it on every structural change, so Go must NOT overwrite it here
 	// with a map-derived, group-less list. The only responsibility left is to
 	// honour the "save tabs on exit" opt-out.
-	if !a.cfg.SaveTabsExit {
+	a.cfg.Mu.RLock()
+	saveTabs := a.cfg.SaveTabsExit
+	a.cfg.Mu.RUnlock()
+
+	if !saveTabs {
 		if err := a.cfg.ClearSavedSession(); err != nil {
 			slog.Warn("shutdown: failed to clear saved session", "err", err)
+		}
+	}
+}
+
+// shutdownCloseTimeout bounds how long Shutdown waits for remote streamers.
+const shutdownCloseTimeout = 3 * time.Second
+
+// closeRemotes closes the streamers and removes the temp copies of the remote
+// logs, also those whose streamer does not close in time.
+func closeRemotes(streamers []remote.Streamer, tempFiles []string) {
+	var wg sync.WaitGroup
+
+	for _, s := range streamers {
+		wg.Go(func() {
+			if err := s.Close(); err != nil {
+				slog.Warn("shutdown: streamer close failed", "err", err)
+			}
+		})
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(shutdownCloseTimeout):
+		slog.Warn("shutdown: remote connections did not close in time")
+	}
+
+	for _, f := range tempFiles {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("shutdown: failed to remove temp file", "path", f, "err", err)
 		}
 	}
 }

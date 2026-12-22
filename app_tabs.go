@@ -5,7 +5,6 @@ import (
 	"GoFLE/pkg/search"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -66,24 +65,40 @@ func (a *App) openFileWithID(filePath, tabID string) (*FileStatsResponse, error)
 		return a.reuseOpenTab(existing)
 	}
 
-	indexPath, gzCleanup, err := indexer.EnsureDecompressed(filePath)
+	// Concurrent opens of one path share the result, like sshInflight does.
+	v, err, _ := a.fileInflight.Do(filePath, func() (any, error) {
+		if existing := a.findOpenTab(filePath); existing != nil {
+			return a.reuseOpenTab(existing)
+		}
+
+		return a.openFileOnce(filePath, tabID)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	stats, ok := v.(*FileStatsResponse)
+	if !ok || stats == nil {
+		return nil, fmt.Errorf("unexpected inflight result for %s", filePath)
+	}
+
+	return stats, nil
+}
+
+// openFileOnce indexes the file and registers its tab. It runs at most once at
+// a time per path.
+func (a *App) openFileOnce(filePath, tabID string) (*FileStatsResponse, error) {
+	indexPath, truncated, gzCleanup, err := indexer.EnsureDecompressed(filePath)
 	if err != nil {
 		return nil, err
 	}
 
 	idx, err := indexer.NewFileIndexer(indexPath)
-
-	if gzCleanup != nil {
-		defer func() {
-			if idx == nil {
-				gzCleanup() // failed before the tab took ownership
-			} else if t := a.findOpenTab(filePath); t != nil {
-				t.gzCleanup = gzCleanup
-			}
-		}()
-	}
-
 	if err != nil {
+		if gzCleanup != nil {
+			gzCleanup()
+		}
+
 		return nil, err
 	}
 
@@ -91,14 +106,14 @@ func (a *App) openFileWithID(filePath, tabID string) (*FileStatsResponse, error)
 	fileName := filepath.Base(filePath)
 
 	tab := &TabState{
-		ID:             tabID,
-		FilePath:       filePath,
-		FileName:       fileName,
-		Indexer:        idx,
-		Searcher:       search.NewSearchEngine(idx),
-		MatchedLines:   make([]int64, 0),
-		PrimaryMatches: make([]int64, 0),
-		AutoScroll:     true,
+		ID:           tabID,
+		FilePath:     filePath,
+		FileName:     fileName,
+		Indexer:      idx,
+		Searcher:     search.NewSearchEngine(idx),
+		MatchedLines: make([]int64, 0),
+		AutoScroll:   true,
+		gzCleanup:    gzCleanup,
 	}
 
 	a.mu.Lock()
@@ -112,6 +127,14 @@ func (a *App) openFileWithID(filePath, tabID string) (*FileStatsResponse, error)
 	// returned — it must not turn into a phantom open error in the UI.
 	if err := a.cfg.AddRecentFile(filePath, idx.FileSize(), false, nil); err != nil {
 		slog.Warn("failed to persist recent entry", "path", filePath, "err", err)
+	}
+
+	if truncated {
+		slog.Warn("compressed log cut at the size limit", "path", filePath, "limit", int64(indexer.MaxDecompressedSize))
+		a.emitEvent("file_truncated", map[string]any{
+			"path":     filePath,
+			"limit_gb": indexer.MaxDecompressedSize >> 30,
+		})
 	}
 
 	return &FileStatsResponse{
@@ -180,6 +203,10 @@ func (a *App) CloseTab(tabID string) (bool, error) {
 	}
 
 	tab.mu.Lock()
+
+	if tab.searchCancel != nil {
+		tab.searchCancel()
+	}
 
 	if err := tab.Indexer.Close(); err != nil {
 		slog.Warn("CloseTab: failed to close indexer", "tab_id", tabID, "err", err)
@@ -295,330 +322,6 @@ func looksLikeRegex(q string) bool {
 	return false
 }
 
-// SearchLines runs a search over a tab and stores the matched-line indices. An
-// empty query clears the current matches. Regex longer than 256 chars is rejected
-// (ReDoS hardening). Returns the match count; unknown tabs yield 0.
-//
-// Optimisations:
-//   - literal queries with Regex enabled are demoted to substring matching;
-//   - an in-flight search for the same tab is cancelled when a new one starts;
-//   - changing only SecondaryQuery refines PrimaryMatches via FilterLines
-//     (O(matches) instead of a full-file rescan);
-//   - search_progress events stream partial counts to the UI while scanning.
-func sameAdvanced(a, b search.SearchOptions) bool {
-	if a.ContextBefore != b.ContextBefore || a.ContextAfter != b.ContextAfter {
-		return false
-	}
-	if !strings.EqualFold(a.SecondaryMode, b.SecondaryMode) {
-		return false
-	}
-	if a.NearbyQuery != b.NearbyQuery || a.NearbyMode != b.NearbyMode || a.NearbyWindow != b.NearbyWindow {
-		return false
-	}
-	if a.ExcludeIsRegex != b.ExcludeIsRegex || a.TimeFrom != b.TimeFrom || a.TimeTo != b.TimeTo || a.TimeRequireStamp != b.TimeRequireStamp {
-		return false
-	}
-	if a.LineStart != b.LineStart || a.LineEnd != b.LineEnd {
-		return false
-	}
-	if len(a.ExcludePatterns) != len(b.ExcludePatterns) || len(a.Levels) != len(b.Levels) {
-		return false
-	}
-	for i := range a.ExcludePatterns {
-		if a.ExcludePatterns[i] != b.ExcludePatterns[i] {
-			return false
-		}
-	}
-	for i := range a.Levels {
-		if a.Levels[i] != b.Levels[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func hasAdvancedFilters(opts search.SearchOptions) bool {
-	return len(opts.ExcludePatterns) > 0 ||
-		opts.NearbyQuery != "" ||
-		len(opts.Levels) > 0 ||
-		opts.TimeFrom != "" || opts.TimeTo != "" ||
-		opts.LineStart > 0 || opts.LineEnd > 0
-}
-
-func (a *App) SearchLines(tabID, query string, isRegex, caseSensitive, invertMatch bool, secondaryQuery string) (int64, error) {
-	a.mu.RLock()
-	tab, exists := a.tabs[tabID]
-	a.mu.RUnlock()
-
-	if !exists {
-		return 0, nil
-	}
-
-	// Acquire the global search semaphore so multiple large-file searches
-	// don't overwhelm CPU. Wait on the app context so a shutdown can abort
-	// a queued search instead of blocking the UI thread.
-	sCtx := a.ctx
-	if sCtx == nil {
-		sCtx = context.Background()
-	}
-	select {
-	case searchSem <- struct{}{}:
-		defer func() { <-searchSem }()
-	case <-sCtx.Done():
-		return 0, fmt.Errorf("search cancelled while waiting for semaphore: %w", sCtx.Err())
-	}
-
-	// Demote regex → substring when the pattern has no metacharacters.
-	primaryRegex := isRegex && looksLikeRegex(query)
-	// Secondary inherits the toggle but is demoted independently so a literal
-	// AND-filter stays on the fast path even when primary is a real regex.
-	secondaryRegex := isRegex && secondaryQuery != "" && looksLikeRegex(secondaryQuery)
-
-	// Preserve advanced filters previously set via SearchLinesAdvanced / UI state.
-	prevAdv := tab.LastSearchOpts
-	opts := search.SearchOptions{
-		Query:            query,
-		SecondaryQuery:   secondaryQuery,
-		IsRegex:          primaryRegex,
-		CaseSensitive:    caseSensitive,
-		InvertMatch:      invertMatch,
-		ExcludePatterns:  prevAdv.ExcludePatterns,
-		ExcludeIsRegex:   prevAdv.ExcludeIsRegex,
-		NearbyQuery:      prevAdv.NearbyQuery,
-		NearbyMode:       prevAdv.NearbyMode,
-		NearbyWindow:     prevAdv.NearbyWindow,
-		Levels:           prevAdv.Levels,
-		ContextBefore:    prevAdv.ContextBefore,
-		ContextAfter:     prevAdv.ContextAfter,
-		SecondaryMode:    prevAdv.SecondaryMode,
-		LineStart:        prevAdv.LineStart,
-		LineEnd:          prevAdv.LineEnd,
-		TimeFrom:         prevAdv.TimeFrom,
-		TimeTo:           prevAdv.TimeTo,
-		TimeRequireStamp: prevAdv.TimeRequireStamp,
-	}
-
-	// security: bound regex complexity (ReDoS hardening).
-	if primaryRegex && len(opts.Query) > maxRegexLen {
-		return 0, fmt.Errorf("regular expression too long (max %d characters)", maxRegexLen)
-	}
-
-	if secondaryQuery != "" && secondaryRegex && len(secondaryQuery) > maxRegexLen {
-		return 0, fmt.Errorf("secondary regular expression too long (max %d characters)", maxRegexLen)
-	}
-
-	// Cancel any in-flight search for this tab (typing / debounce).
-	tab.searchCancelMu.Lock()
-	if tab.searchCancel != nil {
-		tab.searchCancel()
-		tab.searchCancel = nil
-	}
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithCancel(parent)
-	tab.searchCancel = cancel
-	tab.searchCancelMu.Unlock()
-
-	tab.mu.Lock()
-	prev := tab.LastSearchOpts
-	if opts.SecondaryMode == "" {
-		opts.SecondaryMode = "and"
-	}
-	tab.LastSearchOpts = opts
-	// Preserve the caller's secondary in LastSearchOpts for refine detection even
-	// though primary scans run without SecondaryQuery (applied via FilterLines).
-	tab.LastSearchOpts.SecondaryQuery = secondaryQuery
-	if query == "" && !hasAdvancedFilters(opts) {
-		tab.MatchedLines = make([]int64, 0)
-		tab.PrimaryMatches = make([]int64, 0)
-		tab.searchGen++
-		gen := tab.searchGen
-		tab.mu.Unlock()
-		cancel()
-		if a.ctx != nil {
-			a.emitEvent("search_progress", map[string]any{
-				"tabId": tabID, "gen": gen, "count": int64(0), "done": true,
-			})
-		}
-		return 0, nil
-	}
-	// Empty primary + advanced filters → MatchAll indices (no content scan), then post-filter.
-	if query == "" && hasAdvancedFilters(opts) {
-		opts.MatchAll = true
-		opts.Query = ""
-		opts.IsRegex = false
-		opts.InvertMatch = false
-		primaryRegex = false
-		tab.LastSearchOpts = opts
-	}
-	// Empty primary + secondary only → scan all lines, combine via AND/OR in matchRange.
-	if query == "" && secondaryQuery != "" && !opts.MatchAll {
-		opts.MatchAll = true
-		opts.Query = ""
-		opts.IsRegex = false
-		opts.InvertMatch = false
-		primaryRegex = false
-		tab.LastSearchOpts = opts
-	}
-
-	// Secondary-only change: refine cached primary hits in O(matches).
-	onlySecondary := !strings.EqualFold(opts.SecondaryMode, "or") &&
-		prev.Query == query &&
-		prev.IsRegex == primaryRegex &&
-		prev.CaseSensitive == caseSensitive &&
-		prev.InvertMatch == invertMatch &&
-		prev.SecondaryQuery != secondaryQuery &&
-		len(tab.PrimaryMatches) > 0 &&
-		// Advanced filters must be unchanged — otherwise full rescan + post-filter.
-		sameAdvanced(prev, opts)
-	primarySnap := slices.Clone(tab.PrimaryMatches)
-	gen := tab.searchGen + 1
-	tab.searchGen = gen
-	tab.mu.Unlock()
-
-	emit := func(count int64, done bool) {
-		if a.ctx == nil {
-			return
-		}
-		a.emitEvent("search_progress", map[string]any{
-			"tabId": tabID,
-			"gen":   gen,
-			"count": count,
-			"done":  done,
-		})
-	}
-
-	var matches []int64
-	var err error
-
-	if onlySecondary {
-		// FilterLines honors SecondaryQuery; force its regex flag independently.
-		fopts := opts
-		fopts.SecondaryQuery = secondaryQuery
-		fopts.IsRegex = secondaryRegex
-		matches, err = tab.Searcher.FilterLines(ctx, fopts, primarySnap)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return 0, err
-			}
-			return 0, err
-		}
-	} else {
-		// Full primary scan without secondary (one fast pass), then optional refine.
-		popts := opts
-		popts.SecondaryQuery = ""
-		popts.IsRegex = primaryRegex
-		if opts.LineStart > 0 || opts.LineEnd > 0 {
-			end := opts.LineEnd
-			if end <= 0 {
-				end = tab.Indexer.TotalLines()
-			}
-			matches, err = tab.Searcher.SearchRange(ctx, popts, opts.LineStart, end)
-		} else {
-			matches, err = tab.Searcher.SearchWithProgress(ctx, popts, func(partial int64) {
-				emit(partial, false)
-			})
-		}
-		if err != nil {
-			return 0, err
-		}
-
-		tab.mu.Lock()
-		tab.PrimaryMatches = slices.Clone(matches)
-		tab.mu.Unlock()
-
-		if secondaryQuery != "" {
-			fopts := opts
-			fopts.SecondaryQuery = secondaryQuery
-			fopts.IsRegex = secondaryRegex
-			matches, err = tab.Searcher.FilterLines(ctx, fopts, matches)
-			if err != nil {
-				return 0, err
-			}
-		}
-	}
-
-	matches, err = tab.Searcher.ApplyAdvancedFilters(ctx, opts, matches)
-	if err != nil {
-		return 0, err
-	}
-
-	// Record true hits, then optionally expand with context neighbors for display.
-	matchSet := make(map[int64]struct{}, len(matches))
-	for _, m := range matches {
-		matchSet[m] = struct{}{}
-	}
-	totalLines := tab.Indexer.TotalLines()
-	if opts.ContextBefore > 0 || opts.ContextAfter > 0 {
-		matches = search.ExpandMatchesWithContext(matches, opts.ContextBefore, opts.ContextAfter, totalLines)
-	}
-
-	tab.mu.Lock()
-	// Ignore stale results if a newer search already started.
-	if tab.searchGen != gen {
-		tab.mu.Unlock()
-		return 0, context.Canceled
-	}
-	tab.MatchSet = matchSet
-	tab.MatchedLines = slices.Clone(matches)
-	matchCount := int64(len(matches))
-	tab.mu.Unlock()
-
-	emit(matchCount, true)
-	return matchCount, nil
-}
-
-// SearchLinesAdvanced applies advanced filters (JSON) then runs SearchLines.
-// filterJSON keys: exclude_patterns, exclude_is_regex, nearby_query, nearby_mode,
-// nearby_window, levels, line_start, line_end, time_from, time_to, time_require_stamp.
-// Passing "{}" clears advanced filters. JSON string avoids Wails map binding issues.
-func (a *App) SearchLinesAdvanced(tabID, query string, isRegex, caseSensitive, invertMatch bool, secondaryQuery string, filterJSON string) (int64, error) {
-	a.mu.RLock()
-	tab, exists := a.tabs[tabID]
-	a.mu.RUnlock()
-	if !exists {
-		return 0, fmt.Errorf("tab %s not found", tabID)
-	}
-
-	var filter map[string]any
-	if strings.TrimSpace(filterJSON) != "" {
-		if err := json.Unmarshal([]byte(filterJSON), &filter); err != nil {
-			return 0, fmt.Errorf("invalid search filter JSON: %w", err)
-		}
-	}
-	if filter == nil {
-		filter = map[string]any{}
-	}
-
-	tab.mu.Lock()
-	opts := tab.LastSearchOpts
-
-	// Always overwrite advanced fields so cleared UI filters do not stick.
-	opts.Levels = stringSliceFromFilter(filter["levels"])
-	opts.ExcludePatterns = stringSliceFromFilter(filter["exclude_patterns"])
-	opts.ExcludeIsRegex, _ = filter["exclude_is_regex"].(bool)
-	opts.NearbyQuery, _ = filter["nearby_query"].(string)
-	opts.NearbyMode, _ = filter["nearby_mode"].(string)
-	opts.NearbyWindow = intFromFilter(filter["nearby_window"], 10)
-	opts.LineStart = int64FromFilter(filter["line_start"], 0)
-	opts.LineEnd = int64FromFilter(filter["line_end"], 0)
-	opts.TimeFrom, _ = filter["time_from"].(string)
-	opts.TimeTo, _ = filter["time_to"].(string)
-	opts.TimeRequireStamp, _ = filter["time_require_stamp"].(bool)
-	opts.ContextBefore = intFromFilter(filter["context_before"], 0)
-	opts.ContextAfter = intFromFilter(filter["context_after"], 0)
-	if v, ok := filter["secondary_mode"].(string); ok && v != "" {
-		opts.SecondaryMode = strings.ToLower(v)
-	}
-
-	tab.LastSearchOpts = opts
-	tab.mu.Unlock()
-
-	return a.SearchLines(tabID, query, isRegex, caseSensitive, invertMatch, secondaryQuery)
-}
-
 func stringSliceFromFilter(v any) []string {
 	switch x := v.(type) {
 	case []string:
@@ -672,7 +375,7 @@ func int64FromFilter(v any, fallback int64) int64 {
 // current search results. Unknown tabs or out-of-range requests yield an empty
 // slice (not an error).
 //
-// Snapshot of indices + MatchSet is taken under tab.mu then released before the
+// Snapshot of indices + Hits is taken under tab.mu then released before the
 // (I/O-bound) line reads so a long GetFilteredLines never starves the poller
 // or a concurrent SearchLines that needs the write lock.
 //
@@ -697,7 +400,7 @@ func (a *App) GetFilteredLines(tabID string, start, count int64) ([]LogLineRespo
 	end := min(start+count, totalMatches)
 	indices := make([]int64, end-start)
 	copy(indices, tab.MatchedLines[start:end])
-	matchSet := tab.MatchSet
+	hits := tab.Hits
 	idx := tab.Indexer
 	tab.mu.RUnlock()
 
@@ -721,7 +424,7 @@ func (a *App) GetFilteredLines(tabID string, start, count int64) ([]LogLineRespo
 					resp = append(resp, LogLineResponse{
 						Index:   lineIdx,
 						Content: fmt.Sprintf("<error reading line %d>", lineIdx),
-						IsMatch: matchIsHit(matchSet, lineIdx),
+						IsMatch: isHit(hits, lineIdx),
 					})
 				}
 			} else {
@@ -747,7 +450,7 @@ func (a *App) GetFilteredLines(tabID string, start, count int64) ([]LogLineRespo
 					resp = append(resp, LogLineResponse{
 						Index:   lineIdx,
 						Content: content,
-						IsMatch: matchIsHit(matchSet, lineIdx),
+						IsMatch: isHit(hits, lineIdx),
 					})
 				}
 			}
@@ -761,7 +464,7 @@ func (a *App) GetFilteredLines(tabID string, start, count int64) ([]LogLineRespo
 				resp = append(resp, LogLineResponse{
 					Index:   lineIdx,
 					Content: content,
-					IsMatch: matchIsHit(matchSet, lineIdx),
+					IsMatch: isHit(hits, lineIdx),
 				})
 			}
 		}
@@ -771,11 +474,14 @@ func (a *App) GetFilteredLines(tabID string, start, count int64) ([]LogLineRespo
 	return resp, nil
 }
 
-func matchIsHit(matchSet map[int64]struct{}, lineIdx int64) bool {
-	if matchSet == nil {
+// isHit reports whether a result row is a hit; nil hits means that all rows are.
+func isHit(hits []int64, lineIdx int64) bool {
+	if hits == nil {
 		return true
 	}
-	_, ok := matchSet[lineIdx]
+
+	_, ok := slices.BinarySearch(hits, lineIdx)
+
 	return ok
 }
 
@@ -914,9 +620,8 @@ const (
 // then reads its result instead of starting a second full scan. The pass also
 // honors the app context, so a shutdown does not leave a full-file scan running.
 //
-// OPTIMIZATION: Now uses indexer.GetLevelCounts() which provides pre-computed
-// counts at regular intervals (every 1000 lines) during index build. Only the
-// tail region after the last snapshot needs a fresh ScanLines pass.
+// The indexer counts levels while it builds the index and keeps a cumulative
+// snapshot every 1000 lines, so only the lines after the last one are read here.
 func (a *App) GetLevelStats(tabID string) (map[string]int64, error) {
 	a.mu.RLock()
 	tab, exists := a.tabs[tabID]
@@ -938,8 +643,9 @@ func (a *App) GetLevelStats(tabID string) (map[string]int64, error) {
 	defer tab.statsMu.Unlock()
 
 	for range levelStatsMaxAttempts {
-		total := tab.Indexer.TotalLines()
+		// Generation first, so that a rebuild in between is caught below.
 		gen := tab.Indexer.Generation()
+		total := tab.Indexer.TotalLines()
 
 		counted := tab.levels
 		// A generation bump means the table was rebuilt, so every line the cache
@@ -949,73 +655,39 @@ func (a *App) GetLevelStats(tabID string) (map[string]int64, error) {
 			counted = levelStats{gen: gen}
 		}
 
-		// Fast path: use pre-computed level counts from the indexer
-		levelCounts := tab.Indexer.GetLevelCounts()
-		if len(levelCounts) > 0 {
-			// Find the last snapshot that covers lines we've already counted
-			var baseErrors, baseWarns int64
-			var baseScanned int64
-
-			for _, lc := range levelCounts {
-				if lc.LineIndex <= counted.scanned {
-					baseErrors = lc.Errors
-					baseWarns = lc.Warns
-					baseScanned = lc.LineIndex
-				} else {
-					break
-				}
+		for _, lc := range slices.Backward(tab.Indexer.GetLevelCounts()) {
+			if lc.LineIndex > total {
+				continue // indexed after total was read
 			}
 
-			// If the snapshot covers up to or past our total, we're done
-			if baseScanned >= total {
-				counted.errors = baseErrors
-				counted.warns = baseWarns
-				counted.scanned = total
-				tab.levels = counted
-				return map[string]int64{"E": counted.errors, "W": counted.warns}, nil
+			if lc.LineIndex > counted.scanned {
+				counted = levelStats{gen: gen, scanned: lc.LineIndex, errors: lc.Errors, warns: lc.Warns}
 			}
 
-			// Only scan from the last snapshot to the end
-			errs, warns, scanned, err := countLevelMarkers(ctx, tab.Indexer, baseScanned, total-baseScanned)
+			break
+		}
+
+		if counted.scanned < total {
+			errs, warns, scanned, err := countLevelMarkers(ctx, tab.Indexer, counted.scanned, total-counted.scanned)
 			if errors.Is(err, indexer.ErrIndexRebuilt) {
 				continue
 			}
+
 			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				return nil, err
 			}
-			if tab.Indexer.Generation() != gen {
-				continue
-			}
 
-			counted.errors = baseErrors + errs
-			counted.warns = baseWarns + warns
+			counted.errors += errs
+			counted.warns += warns
 			counted.scanned = scanned
-			tab.levels = counted
-			return map[string]int64{"E": counted.errors, "W": counted.warns}, nil
 		}
 
-		// Fallback: no level counts available (old index), do full scan
-		if counted.scanned == total {
-			tab.levels = counted
-			return map[string]int64{"E": counted.errors, "W": counted.warns}, nil
-		}
-
-		errs, warns, scanned, err := countLevelMarkers(ctx, tab.Indexer, counted.scanned, total-counted.scanned)
-		if errors.Is(err, indexer.ErrIndexRebuilt) {
-			continue
-		}
-
-		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			return nil, err
-		}
 		if tab.Indexer.Generation() != gen {
 			continue
 		}
 
-		counted.errors += errs
-		counted.warns += warns
-		counted.scanned = scanned
 		tab.levels = counted
+
 		return map[string]int64{"E": counted.errors, "W": counted.warns}, nil
 	}
 
@@ -1029,6 +701,10 @@ func (a *App) GetLevelStats(tabID string) (map[string]int64, error) {
 // it cannot verify.
 func countLevelMarkers(ctx context.Context, idx *indexer.FileIndexer, start, count int64) (errs, warns, scannedTo int64, err error) {
 	scannedTo = start
+	if ctx.Err() != nil {
+		return 0, 0, start, ctx.Err()
+	}
+
 	seen := int64(0)
 	cancelled := false
 

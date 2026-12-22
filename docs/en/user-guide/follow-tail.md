@@ -43,6 +43,24 @@ Status bar shows: **Tail: PAUSED**
 
 New lines appear at bottom of log pane automatically.
 
+### Log Rotation
+
+| Rotation | What GoFLE does |
+|----------|-----------------|
+| Local log renamed, new file created (logrotate default) | Stays on the old file until the new one has content, then switches to it |
+| Log truncated in place (`copytruncate`) | Reloads the log from the start |
+| Remote log | Restarts the local copy when the remote file becomes smaller |
+
+After a switch the tab shows only the new file, and an active search runs again.
+Lines written just before the switch may appear only in the rotated file
+(for example `app.log.1`).
+
+### Dropped Connections
+
+SSH and FTP tabs reconnect on their own and continue from the last received byte.
+They stop when the host key or certificate changed, or the server rejects the
+login. Open the log again in that case.
+
 ### Follow and Scroll Interaction
 
 | Action | Follow State |
@@ -56,7 +74,7 @@ New lines appear at bottom of log pane automatically.
 ### Follow with Search Active
 
 - If search is active, new lines are searched incrementally
-- Matching new lines appended to results pane
+- Matching new lines appended to results pane; all filters apply to them (AND/OR, Exclude, Levels, Time, Nearby, Range, context)
 - Non-matching lines ignored for results (but visible in full log)
 
 ### Default Follow State
@@ -87,7 +105,7 @@ Configure in **Settings → Viewer → Follow (tail)**:
 | Symptom | Cause | Resolution |
 |---------|-------|------------|
 | Follow not updating (local) | File not growing / permissions | Verify file appended; check read permissions |
-| Follow not updating (SSH) | SSH connection dropped | Reconnect; check SSH timeout settings |
+| Follow not updating (SSH) | Host key changed or login rejected; other drops reconnect automatically | Open the log again; check `gofle.log` |
 | Follow not updating (FTP) | Poll interval too long | Reduce `streamProbeInterval` in Settings → Remote |
 | High CPU with follow | Very high log rate | Disable follow; use search with Range: Last N lines |
 | Follow pauses unexpectedly | Clicked in results pane | Scroll to bottom in log pane to resume |

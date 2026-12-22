@@ -3,10 +3,12 @@ package tui
 import (
 	"GoFLE/cmd/gofle/internal/shared"
 	"GoFLE/pkg/config"
+	"GoFLE/pkg/indexer"
 	"GoFLE/pkg/remote"
 	"GoFLE/pkg/search"
 	"bufio"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1446,13 +1448,11 @@ func (lw *lineWriter) writeLine(b []byte) bool {
 // (~10M syscalls on a 10M-line full-file export, the shape benchmarked as
 // BenchmarkExportGetLineLoop at ~15x the bulk path).
 func (m *model) doExport(path string) {
-	// 0600, not os.Create's 0666&umask: an export copies log content, which
-	// often holds tokens, IPs or user data, so other local users must not
-	// read it by default.
-	//nolint:gosec // the export path is typed by the user in the export prompt; writing where they asked is the feature
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	gen := m.idx.Generation()
+
+	f, err := indexer.CreateExportFile(path, m.idx.FilePath())
 	if err != nil {
-		m.err = fmt.Errorf("failed to create export file: %w", err)
+		m.err = fmt.Errorf("export: %w", err)
 		return
 	}
 
@@ -1464,6 +1464,10 @@ func (m *model) doExport(path string) {
 		written, skipped = m.exportMatchedLines(lw)
 	} else {
 		written, skipped = m.exportAllLines(lw)
+	}
+
+	if lw.err == nil && m.idx.Generation() != gen {
+		lw.err = indexer.ErrIndexRebuilt
 	}
 
 	// Flush before close: the buffer holds the data, the close releases the fd.
@@ -1492,8 +1496,8 @@ func (m *model) doExport(path string) {
 // exportMatchedLines writes the matched lines, prefixed with their 1-based line
 // number, and reports how many were written and how many were unreadable.
 // Contiguous runs of the ascending match list are read with one bulk
-// ScanLinesRetry pass (C3 semantics); a run whose bulk read fails falls back
-// to per-line reads for exactly that run so skip accounting stays precise.
+// ScanLines pass; if that fails, the rest of the run is read per line so skip
+// accounting stays precise.
 // Numbers are appended into a reusable buffer instead of fmt.Sprintf per line
 // (H1: interface boxing + reflection per line).
 func (m *model) exportMatchedLines(lw *lineWriter) (written, skipped int) {
@@ -1516,23 +1520,35 @@ func (m *model) exportMatchedLines(lw *lineWriter) (written, skipped int) {
 
 		start, count := m.matches[i], int64(runEnd-i)
 
-		serr := m.idx.ScanLinesRetry(start, count, func(idx int64, line []byte) bool {
+		done := i
+
+		// Not ScanLinesRetry: its restart would write lines twice.
+		serr := m.idx.ScanLines(start, count, func(idx int64, line []byte) bool {
 			num = strconv.AppendInt(num[:0], idx+1, 10)
 			num = append(num, ':')
 			num = append(num, line...)
 
-			return lw.writeLine(num)
-		})
-		if serr == nil {
-			written += runEnd - i
-			i = runEnd
+			if !lw.writeLine(num) {
+				return false
+			}
 
+			done++
+
+			return true
+		})
+		written += done - i
+
+		if errors.Is(serr, indexer.ErrIndexRebuilt) {
+			lw.err = serr
+			break
+		}
+
+		if serr == nil {
+			i = runEnd
 			continue
 		}
 
-		// Chunk read failed (e.g. raced a rotation): per-line fallback for
-		// exactly this run so skip accounting stays precise.
-		for k := i; k < runEnd && lw.err == nil; k++ {
+		for k := done; k < runEnd && lw.err == nil; k++ {
 			ln := m.matches[k]
 
 			line, gerr := m.idx.GetLine(ln)
@@ -1568,17 +1584,30 @@ func (m *model) exportAllLines(lw *lineWriter) (written, skipped int) {
 	for start := int64(0); start < total && lw.err == nil; start += exportChunk {
 		count := min(exportChunk, total-start)
 
-		serr := m.idx.ScanLinesRetry(start, count, func(_ int64, line []byte) bool {
-			return lw.writeLine(line)
+		done := start
+
+		// Not ScanLinesRetry: its restart would write lines twice.
+		serr := m.idx.ScanLines(start, count, func(_ int64, line []byte) bool {
+			if !lw.writeLine(line) {
+				return false
+			}
+
+			done++
+
+			return true
 		})
+		written += int(done - start)
+
+		if errors.Is(serr, indexer.ErrIndexRebuilt) {
+			lw.err = serr
+			break
+		}
+
 		if serr == nil {
-			written += int(count)
 			continue
 		}
 
-		// Chunk read failed (e.g. raced a rotation): per-line fallback for
-		// exactly this chunk.
-		for k := start; k < start+count && lw.err == nil; k++ {
+		for k := done; k < start+count && lw.err == nil; k++ {
 			line, gerr := m.idx.GetLine(k)
 			if gerr != nil {
 				skipped++
@@ -1682,7 +1711,7 @@ func (m *model) reopen(target string) error {
 			m.fillRemoteFormFromRecent(sum)
 		}
 	}
-	m.status = "opened " + idx.FilePath()
+	m.status = "opened " + idx.FilePath() + truncatedNote(idx)
 	// Keep multi-tab list in sync: replace the active session snapshot.
 	if len(m.sessions) > 0 && m.activeSession >= 0 && m.activeSession < len(m.sessions) {
 		m.sessions[m.activeSession] = m.snapshotSession()

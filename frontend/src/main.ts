@@ -245,9 +245,27 @@ document.addEventListener('DOMContentLoaded', async () => {
             body?.appendChild(panel);
         }
         // One row per unique key (Map guarantees uniqueness)
-        panel.innerHTML = ranked.map(([text, c]) =>
-            `<div class="top-agg-row" title="${String(text).replace(/"/g, '&quot;')}"><span class="top-agg-count">${c}×</span><span class="top-agg-text">${String(text).replace(/</g, '&lt;').slice(0, 160)}</span></div>`
-        ).join('') || '<div class="top-agg-row">No data</div>';
+        // Log text goes in through textContent/title, never as HTML.
+        const rows = ranked.map(([text, c]) => {
+            const row = document.createElement('div');
+            row.className = 'top-agg-row';
+            row.title = text;
+            const count = document.createElement('span');
+            count.className = 'top-agg-count';
+            count.textContent = `${c}×`;
+            const label = document.createElement('span');
+            label.className = 'top-agg-text';
+            label.textContent = text.slice(0, 160);
+            row.append(count, label);
+            return row;
+        });
+        if (!rows.length) {
+            const empty = document.createElement('div');
+            empty.className = 'top-agg-row';
+            empty.textContent = 'No data';
+            rows.push(empty);
+        }
+        panel.replaceChildren(...rows);
         panel.classList.remove('hidden');
     };
 
@@ -1180,6 +1198,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         (window as any).runtime.EventsOn('file_error', (data: any) => {
             const what = data?.path ?? data?.tab_id ?? 'unknown';
             showToast(`${what}: ${data?.error ?? ''}`, 'error');
+        });
+
+        (window as any).runtime.EventsOn('file_truncated', (data: any) => {
+            const msg = t('file_truncated', { file: data?.path ?? '', limit: data?.limit_gb ?? '' });
+            showToast(msg, 'error', 15000);
         });
 
         // Second-instance "Open with" / CLI: open paths in new tabs (or focus

@@ -865,8 +865,9 @@ func (c *AppConfig) SetMaxHistorySize(size int) error {
 	}
 
 	c.Mu.Lock()
+	defer c.Mu.Unlock()
+
 	c.MaxHistorySize = size
-	c.Mu.Unlock()
 
 	return c.persistSettings()
 }

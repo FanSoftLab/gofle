@@ -143,12 +143,7 @@ func (a *App) RestoreTab(item config.SavedTabItem) (*FileStatsResponse, error) {
 				KeyPassphrase:  summary.KeyPassphrase,
 				RemoteFilePath: summary.RemoteFilePath,
 				TLSMode:        summary.TLSMode,
-				KnownHostsPath: resolveFTPCertStore(remote.Config{
-					Protocol:       remote.ProtocolFTP,
-					Host:           summary.Host,
-					Port:           summary.Port,
-					KnownHostsPath: a.cfg.KnownHostsPath(),
-				}),
+				KnownHostsPath: a.cfg.FTPCertsPath(),
 			}
 			displayPath := remotePathDisplay(remote.ProtocolFTP, ftpCfg.Host, ftpCfg.Port, ftpCfg.RemoteFilePath)
 			return a.openFTPStream(ftpCfg, displayPath, &summary, item.ID)

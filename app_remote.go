@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"sync"
 )
@@ -28,6 +27,12 @@ var (
 	ftpBrowseListerKey string
 )
 
+// browseKey identifies a cached browse connection. It includes the login, so
+// that switching the user never lists files with the previous user's rights.
+func browseKey(host string, port int, login ...string) string {
+	return fmt.Sprintf("%s:%d %q", host, port, login)
+}
+
 // remotePathDisplay builds the canonical display URL for a remote file, e.g.
 // "ssh://host:22/var/log/app.log" or "ftp://host:21/var/log/app.log". It omits
 // any user@ prefix already present in host (matching the existing buildSSHURL
@@ -37,21 +42,12 @@ func remotePathDisplay(proto, host string, port int, path string) string {
 	return fmt.Sprintf("%s://%s:%d%s", proto, host, port, path)
 }
 
-// resolveFTPCertStore returns the FTPS certificate trust store path to use for a
-// connection: cfg.KnownHostsPath when set, otherwise the same default location
-// pkg/ftp uses (~/.config/gofle/ftp_certs, or the temp dir if UserConfigDir is
-// unavailable). It is mirrored here so AckFTPCert can write to the exact path
-// the dial pinned against, without reaching into pkg/ftp internals.
-func resolveFTPCertStore(cfg remote.Config) string {
-	if cfg.KnownHostsPath != "" {
-		return cfg.KnownHostsPath
-	}
+// withFTPCertStore returns cfg with the app's own certificate store. A path
+// from the frontend is ignored: it could point the pin check at another file.
+func (a *App) withFTPCertStore(cfg remote.Config) remote.Config {
+	cfg.KnownHostsPath = a.cfg.FTPCertsPath()
 
-	if d, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(d, config.AppDirName, "ftp_certs")
-	}
-
-	return filepath.Join(os.TempDir(), config.AppDirName, "ftp_certs")
+	return cfg
 }
 
 // OpenRemoteFile streams a remote log (ssh or ftp) into a local index and
@@ -64,6 +60,7 @@ func resolveFTPCertStore(cfg remote.Config) string {
 // the connection so AckFTPCert can persist the trust and the frontend can retry.
 func (a *App) OpenRemoteFile(cfg remote.Config) (*FileStatsResponse, error) {
 	a.fillRemoteConfigSecrets(&cfg)
+	cfg = a.withFTPCertStore(cfg)
 
 	connectTO, stallTO := a.remoteTimeouts()
 
@@ -106,7 +103,7 @@ func (a *App) OpenRemoteFile(cfg remote.Config) (*FileStatsResponse, error) {
 			KeyPassphrase:  cfg.KeyPassphrase,
 			RemoteFilePath: cfg.RemoteFilePath,
 			TLSMode:        cfg.TLSMode,
-			KnownHostsPath: resolveFTPCertStore(cfg),
+			KnownHostsPath: cfg.KnownHostsPath,
 			Progress:       cfg.Progress,
 			ConnectTimeout: connectTO,
 			StallTimeout:   stallTO,
@@ -128,7 +125,7 @@ func (a *App) OpenRemoteFile(cfg remote.Config) (*FileStatsResponse, error) {
 		if err != nil {
 			var certErr *ftp.CertUnknownError
 			if errors.As(err, &certErr) && a.autoAcceptHostKey() {
-				if werr := ftp.WriteCertTrust(resolveFTPCertStore(cfg), certErr.Line); werr != nil {
+				if werr := ftp.WriteCertTrust(cfg.KnownHostsPath, certErr.Line); werr != nil {
 					a.recordConnFailure(cfg.Host, cfg.Port)
 					return nil, fmt.Errorf("failed to auto-accept FTP certificate: %w", werr)
 				}
@@ -136,7 +133,7 @@ func (a *App) OpenRemoteFile(cfg remote.Config) (*FileStatsResponse, error) {
 				stats, err = a.openFTPStream(ftpCfg, displayPath, summary, "")
 			}
 			if err != nil {
-				a.recordConnFailure(cfg.Host, cfg.Port)
+				a.recordConnError(cfg.Host, cfg.Port, err)
 				if errors.As(err, &certErr) {
 					// Stash the connection + the cert store line so AckFTPCert can
 					// persist the certificate and the frontend can re-open/re-list.
@@ -207,6 +204,7 @@ func (a *App) openFTPStreamOnce(ftpCfg ftp.Config, displayPath string, summary *
 			"host":  ftpCfg.Host,
 		})
 	}
+	ftpCfg.Progress = progress
 
 	streamer, idx, err := a.openFTPResources(ftpCfg, displayPath, progress)
 	if err != nil {
@@ -347,6 +345,7 @@ func (a *App) openFTPResources(
 //nolint:nestif // cached-lister reuse with dial/drop/else branch is inherently nested
 func (a *App) ListRemoteFiles(cfg remote.Config, path string) ([]remote.DirEntry, error) {
 	a.fillRemoteConfigSecrets(&cfg)
+	cfg = a.withFTPCertStore(cfg)
 
 	connectTO, stallTO := a.remoteTimeouts()
 
@@ -383,12 +382,12 @@ func (a *App) ListRemoteFiles(cfg remote.Config, path string) ([]remote.DirEntry
 			KeyPassphrase:  cfg.KeyPassphrase,
 			RemoteFilePath: cfg.RemoteFilePath,
 			TLSMode:        cfg.TLSMode,
-			KnownHostsPath: resolveFTPCertStore(cfg),
+			KnownHostsPath: cfg.KnownHostsPath,
 
 			ConnectTimeout: connectTO,
 			StallTimeout:   stallTO,
 		}
-		key := fmt.Sprintf("%s:%d", ftpCfg.Host, ftpCfg.Port)
+		key := browseKey(ftpCfg.Host, ftpCfg.Port, ftpCfg.Username, ftpCfg.TLSMode)
 
 		// Reuse the cached lister for this host if we have one, mirroring the SSH
 		// browse cache. ftpBrowseMu is held during the dial-free cache check and
@@ -403,7 +402,19 @@ func (a *App) ListRemoteFiles(cfg remote.Config, path string) ([]remote.DirEntry
 			ftpBrowseMu.Unlock()
 
 			l, err := ftp.NewLister(ftpCfg)
+			if certErr, ok := errors.AsType[*ftp.CertUnknownError](err); ok && a.autoAcceptHostKey() {
+				if werr := ftp.WriteCertTrust(cfg.KnownHostsPath, certErr.Line); werr != nil {
+					return nil, fmt.Errorf("failed to auto-accept FTP certificate: %w", werr)
+				}
+
+				slog.Warn("ftp: auto-accepted unknown server certificate (browse)", "host", certErr.Host)
+
+				l, err = ftp.NewLister(ftpCfg)
+			}
+
 			if err != nil {
+				a.recordConnError(cfg.Host, cfg.Port, err)
+
 				if certErr, ok := errors.AsType[*ftp.CertUnknownError](err); ok {
 					a.mu.Lock()
 					a.pendingFTPHost[certErr.Host] = certErr.Line
@@ -414,9 +425,11 @@ func (a *App) ListRemoteFiles(cfg remote.Config, path string) ([]remote.DirEntry
 				return nil, err
 			}
 
+			a.recordConnSuccess(cfg.Host, cfg.Port)
+
 			ftpBrowseMu.Lock()
-			// Replace any stale cached lister for a different host.
-			if ftpBrowseLister != nil && ftpBrowseListerKey != key {
+			// Also with the same key: another call may have dialed meanwhile.
+			if ftpBrowseLister != nil {
 				_ = ftpBrowseLister.Close()
 			}
 
@@ -462,7 +475,7 @@ func (a *App) AckFTPCert(host string) error {
 	a.mu.Lock()
 	line, hasLine := a.pendingFTPHost[host]
 
-	cfg, hasCfg := a.pendingFTPConfig[host]
+	_, hasCfg := a.pendingFTPConfig[host]
 	if hasLine {
 		delete(a.pendingFTPHost, host)
 	}
@@ -477,8 +490,7 @@ func (a *App) AckFTPCert(host string) error {
 		return fmt.Errorf("no pending FTP host to accept: %s", host)
 	}
 
-	storePath := resolveFTPCertStore(cfg)
-	if err := ftp.WriteCertTrust(storePath, line); err != nil {
+	if err := ftp.WriteCertTrust(a.cfg.FTPCertsPath(), line); err != nil {
 		return fmt.Errorf("failed to persist trusted FTP certificate: %w", err)
 	}
 

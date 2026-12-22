@@ -167,7 +167,6 @@ func TestTabStats(t *testing.T) {
 	defer idx.Close()
 
 	tab.MatchedLines = []int64{1, 2}
-	tab.LastSearchOpts = search.SearchOptions{Query: "error"}
 	tab.IsSSH = false
 
 	app := &App{}

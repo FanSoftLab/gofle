@@ -11,15 +11,31 @@ import (
 	"strings"
 )
 
-// isGzipMagic reports whether the file starts with the gzip magic bytes
-// (0x1f 0x8b).
-func isGzipMagic(path string) (bool, error) {
-	// Validate path to prevent path traversal via symlinks
-	if err := validateFilePath(path); err != nil {
+// MaxDecompressedSize limits what one compressed log may unpack to, against zip
+// bombs. A longer log is cut there and reported as truncated.
+const MaxDecompressedSize = 10 << 30
+
+// maxDecompressed is MaxDecompressedSize; tests lower it.
+var maxDecompressed int64 = MaxDecompressedSize
+
+// copyLimited copies up to maxDecompressed bytes and reports whether src has more.
+func copyLimited(dst io.Writer, src io.Reader) (truncated bool, err error) {
+	if _, err := io.CopyBuffer(dst, io.LimitReader(src, maxDecompressed), make([]byte, 1024*1024)); err != nil {
 		return false, err
 	}
 
-	f, err := os.Open(path) //nolint:gosec // user-provided path is intended
+	_, err = io.ReadFull(src, make([]byte, 1))
+	if errors.Is(err, io.EOF) {
+		return false, nil
+	}
+
+	return err == nil, err
+}
+
+// isGzipMagic reports whether the file starts with the gzip magic bytes
+// (0x1f 0x8b).
+func isGzipMagic(path string) (bool, error) {
+	f, _, err := openRegular(path)
 	if err != nil {
 		return false, err
 	}
@@ -73,44 +89,38 @@ func selectTarLog(entries []tarHeaderEntry) *tarHeaderEntry {
 }
 
 // extractTarFile writes the current tar member (already positioned at its
-// payload) into destDir under its sanitized name and returns the written path.
-func extractTarFile(tr *tar.Reader, hdr *tar.Header, destDir string) (string, error) {
+// payload) into destDir under its sanitized name and returns the written path and
+// whether the member was cut at the size limit.
+func extractTarFile(tr *tar.Reader, hdr *tar.Header, destDir string) (path string, truncated bool, err error) {
 	safeName := filepath.Clean(hdr.Name)
 	if strings.HasPrefix(safeName, "..") || filepath.IsAbs(safeName) {
-		return "", fmt.Errorf("refusing to extract unsafe tar member %q", hdr.Name)
+		return "", false, fmt.Errorf("refusing to extract unsafe tar member %q", hdr.Name)
 	}
 
 	targetPath := filepath.Join(destDir, safeName)
 
 	// Ensure target directory exists
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
-		return "", fmt.Errorf("failed to create directory for %s: %w", targetPath, err)
+		return "", false, fmt.Errorf("failed to create directory for %s: %w", targetPath, err)
 	}
 
 	// Create the file
 	//nolint:gosec // G304: the member path is derived from the sanitized header name inside the caller-chosen temp dir
 	outFile, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		return "", fmt.Errorf("failed to create file %s: %w", targetPath, err)
+		return "", false, fmt.Errorf("failed to create file %s: %w", targetPath, err)
 	}
 
-	// Limit individual file size to 10GB
-	const maxFileSize = 10 * 1024 * 1024 * 1024
-
-	limitedReader := io.LimitReader(tr, maxFileSize)
-
-	buf := make([]byte, 1024*1024)
-
-	if _, err := io.CopyBuffer(outFile, limitedReader, buf); err != nil {
+	if truncated, err = copyLimited(outFile, tr); err != nil {
 		_ = outFile.Close()
-		return "", fmt.Errorf("failed to extract %s: %w", hdr.Name, err)
+		return "", false, fmt.Errorf("failed to extract %s: %w", hdr.Name, err)
 	}
 
 	if err := outFile.Close(); err != nil {
-		return "", fmt.Errorf("failed to close extracted file %s: %w", targetPath, err)
+		return "", false, fmt.Errorf("failed to close extracted file %s: %w", targetPath, err)
 	}
 
-	return targetPath, nil
+	return targetPath, truncated, nil
 }
 
 // EnsureDecompressed returns a path the byte-offset indexer can read.
@@ -121,33 +131,29 @@ func extractTarFile(tr *tar.Reader, hdr *tar.Header, destDir string) (string, er
 // the archive is extracted and the path to the primary log file is returned.
 // Non-gzip files pass through unchanged with a no-op cleanup. The caller owns
 // cleanup and must invoke it when the indexed view is closed; it removes the
-// temp file only for decompressed inputs.
-func EnsureDecompressed(path string) (indexedPath string, cleanup func(), err error) {
-	// Validate path to prevent path traversal via symlinks
-	if err := validateFilePath(path); err != nil {
-		return "", nil, err
-	}
-
+// temp file only for decompressed inputs. truncated reports that the log was
+// longer than MaxDecompressedSize and its end is missing.
+func EnsureDecompressed(path string) (indexedPath string, truncated bool, cleanup func(), err error) {
 	gz, err := isGzipMagic(path)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to probe %s: %w", path, err)
+		return "", false, nil, fmt.Errorf("failed to probe %s: %w", path, err)
 	}
 
 	if !gz {
-		return path, func() {}, nil
+		return path, false, func() {}, nil
 	}
 
 	// Open the gzip file
 	src, err := os.Open(path) //nolint:gosec // user-provided path is intended
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to open %s: %w", path, err)
+		return "", false, nil, fmt.Errorf("failed to open %s: %w", path, err)
 	}
 
 	defer func() { _ = src.Close() }()
 
 	zr, err := gzip.NewReader(src)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to read gzip header of %s: %w", path, err)
+		return "", false, nil, fmt.Errorf("failed to read gzip header of %s: %w", path, err)
 	}
 
 	// Check if this is a tar.gz by extension or by trying to read as tar
@@ -157,44 +163,38 @@ func EnsureDecompressed(path string) (indexedPath string, cleanup func(), err er
 		// Extract the primary log file to a temp directory
 		tmpDir, err := os.MkdirTemp("", "gofle-tar-*")
 		if err != nil {
-			return "", nil, fmt.Errorf("failed to create temp directory for tar extraction: %w", err)
+			return "", false, nil, fmt.Errorf("failed to create temp directory for tar extraction: %w", err)
 		}
 
-		logFile, err := extractPrimaryTarLog(zr, path, tmpDir)
+		logFile, truncated, err := extractPrimaryTarLog(zr, path, tmpDir)
 		if err != nil {
 			_ = os.RemoveAll(tmpDir)
-			return "", nil, err
+			return "", false, nil, err
 		}
 
-		return logFile, func() { _ = os.RemoveAll(tmpDir) }, nil
+		return logFile, truncated, func() { _ = os.RemoveAll(tmpDir) }, nil
 	}
 
 	// Regular gzip file (not tar) - decompress to a single temp file
 	tmp, err := os.CreateTemp("", "gofle-gz-*.log")
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to create temp file for decompression: %w", err)
+		return "", false, nil, fmt.Errorf("failed to create temp file for decompression: %w", err)
 	}
 
-	// Limit decompression to 10GB to prevent zip bombs
-	const maxDecompressedSize = 10 * 1024 * 1024 * 1024
-
-	limitedReader := io.LimitReader(zr, maxDecompressedSize)
-
-	buf := make([]byte, 1024*1024)
-
-	if _, err := io.CopyBuffer(tmp, limitedReader, buf); err != nil {
+	truncated, err = copyLimited(tmp, zr)
+	if err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
 
-		return "", nil, fmt.Errorf("failed to decompress %s: %w", path, err)
+		return "", false, nil, fmt.Errorf("failed to decompress %s: %w", path, err)
 	}
 
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmp.Name())
-		return "", nil, fmt.Errorf("failed to finalize decompressed file: %w", err)
+		return "", false, nil, fmt.Errorf("failed to finalize decompressed file: %w", err)
 	}
 
-	return tmp.Name(), func() { _ = os.Remove(tmp.Name()) }, nil
+	return tmp.Name(), truncated, func() { _ = os.Remove(tmp.Name()) }, nil
 }
 
 // extractPrimaryTarLog picks and extracts the ONE log file to index from a
@@ -209,7 +209,7 @@ func EnsureDecompressed(path string) (indexedPath string, cleanup func(), err er
 // need all header sizes: the walk collects them (payloads discarded), and the
 // chosen member is extracted from a fresh pass over the archive file — one
 // extra inflate, still exactly one member written to disk.
-func extractPrimaryTarLog(zr *gzip.Reader, srcPath, destDir string) (string, error) {
+func extractPrimaryTarLog(zr *gzip.Reader, srcPath, destDir string) (path string, truncated bool, err error) {
 	tr := tar.NewReader(zr)
 
 	var entries []tarHeaderEntry
@@ -222,7 +222,7 @@ func extractPrimaryTarLog(zr *gzip.Reader, srcPath, destDir string) (string, err
 		}
 
 		if err != nil {
-			return "", fmt.Errorf("failed to read tar entry: %w", err)
+			return "", false, fmt.Errorf("failed to read tar entry: %w", err)
 		}
 
 		// Only regular files
@@ -244,7 +244,7 @@ func extractPrimaryTarLog(zr *gzip.Reader, srcPath, destDir string) (string, err
 
 	best := selectTarLog(entries)
 	if best == nil {
-		return "", errors.New("no regular files found in tar archive")
+		return "", false, errors.New("no regular files found in tar archive")
 	}
 
 	// Re-open and re-inflate the archive; extract only the chosen member.
@@ -253,16 +253,16 @@ func extractPrimaryTarLog(zr *gzip.Reader, srcPath, destDir string) (string, err
 
 // extractNamedMember re-opens the archive, inflates it, and extracts only the
 // member whose sanitized name matches wantName.
-func extractNamedMember(srcPath, wantName, destDir string) (string, error) {
+func extractNamedMember(srcPath, wantName, destDir string) (path string, truncated bool, err error) {
 	src, err := os.Open(srcPath) //nolint:gosec // user-provided path is intended
 	if err != nil {
-		return "", fmt.Errorf("failed to reopen %s for extraction: %w", srcPath, err)
+		return "", false, fmt.Errorf("failed to reopen %s for extraction: %w", srcPath, err)
 	}
 	defer func() { _ = src.Close() }()
 
 	zr, err := gzip.NewReader(src)
 	if err != nil {
-		return "", fmt.Errorf("failed to re-read gzip header of %s: %w", srcPath, err)
+		return "", false, fmt.Errorf("failed to re-read gzip header of %s: %w", srcPath, err)
 	}
 
 	tr := tar.NewReader(zr)
@@ -270,10 +270,10 @@ func extractNamedMember(srcPath, wantName, destDir string) (string, error) {
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return "", fmt.Errorf("tar member %q vanished between passes", wantName)
+			return "", false, fmt.Errorf("tar member %q vanished between passes", wantName)
 		}
 		if err != nil {
-			return "", fmt.Errorf("failed to read tar entry: %w", err)
+			return "", false, fmt.Errorf("failed to read tar entry: %w", err)
 		}
 
 		if hdr.Typeflag != tar.TypeReg {

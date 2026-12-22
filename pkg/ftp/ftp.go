@@ -22,7 +22,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/textproto"
 	"os"
+	gopath "path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -147,6 +149,11 @@ const (
 	streamProbeInterval = 30 * time.Second
 	streamCloseTimeout  = 8 * time.Second
 	streamStallTimeout  = 60 * time.Second
+	// streamProbeTimeout bounds a SIZE round-trip; no answer within it means
+	// the control connection is dead.
+	streamProbeTimeout = 30 * time.Second
+	// streamMaxBackoff caps the delay between retries.
+	streamMaxBackoff = 5 * time.Minute
 	// parallelSyncThreshold is the file size above which parallel range downloads
 	// are used for the initial sync (100 MB).
 	parallelSyncThreshold = 100 * 1024 * 1024
@@ -331,7 +338,7 @@ func dialClient(cfg Config) (*ftp.ServerConn, error) {
 			ServerName:         cfg.Host,
 			ClientSessionCache: tls.NewLRUClientSessionCache(0),
 		}
-		if cfg.TLSMode == "explicit" {
+		if tlsMode == "explicit" {
 			return ftp.Dial(addr, ftp.DialWithExplicitTLS(tlsCfg), ftp.DialWithTimeout(timeout))
 		}
 
@@ -339,6 +346,32 @@ func dialClient(cfg Config) (*ftp.ServerConn, error) {
 	default:
 		return nil, fmt.Errorf("unsupported tls_mode %q", cfg.TLSMode)
 	}
+}
+
+// connect dials and logs in. An unknown FTPS certificate is returned as a bare
+// *CertUnknownError.
+func connect(cfg Config) (*ftp.ServerConn, error) {
+	client, err := dialClient(cfg)
+	if err != nil {
+		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
+			return nil, ce
+		}
+
+		return nil, fmt.Errorf("failed to connect to %s:%d: %w", cfg.Host, cfg.Port, err)
+	}
+
+	if err := client.Login(cfg.Username, cfg.Password); err != nil {
+		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
+			_ = client.Quit()
+			return nil, ce
+		}
+
+		_ = client.Quit()
+
+		return nil, fmt.Errorf("ftp: login failed: %w", err)
+	}
+
+	return client, nil
 }
 
 // withCancel runs fn in a goroutine and races its result against ctx cancellation
@@ -361,8 +394,9 @@ func withCancel[T any](ctx context.Context, stopCh <-chan struct{}, fn func() (T
 			e  error
 		}{v, e == nil, e}
 	}()
-	// drain consumes the in-flight result (if any) so the goroutine can exit and
-	// releases a leaked *ftp.Response on the cancellation path below.
+	// drain consumes the in-flight result so a late *ftp.Response is released. It
+	// runs in the background: on a dead connection fn may not return until the
+	// caller closes the client.
 	drain := func() {
 		r := <-resCh
 		if c, ok := any(r.v).(io.Closer); ok && c != nil {
@@ -378,10 +412,10 @@ func withCancel[T any](ctx context.Context, stopCh <-chan struct{}, fn func() (T
 
 		return zero, r.e
 	case <-ctx.Done():
-		drain()
+		go drain()
 		return zero, fmt.Errorf("ftp: operation cancelled: %w", ctx.Err())
 	case <-stopCh:
-		drain()
+		go drain()
 		return zero, errors.New("ftp: streamer closed before operation completed")
 	}
 }
@@ -390,38 +424,23 @@ func withCancel[T any](ctx context.Context, stopCh <-chan struct{}, fn func() (T
 // appended as the remote file grows, so the UI can index and tail it like a
 // regular local file.
 type Streamer struct {
-	cfg       Config
-	client    *ftp.ServerConn
-	tmpFile   *os.File
-	localPath string
-	stopCh    chan struct{}
-	closed    bool
-	mu        sync.Mutex
-	// activeResp is the in-flight data connection, guarded by mu so Close can
-	// unblock a parked tail read by setting a deadline.
-	activeResp    *ftp.Response
+	cfg           Config
+	client        *ftp.ServerConn
+	tmpFile       *os.File
+	localPath     string
+	stopCh        chan struct{}
+	closed        bool
+	mu            sync.Mutex
 	downloaded    atomic.Int64
 	remoteTotal   int64
-	offset        uint64
 	keepTempFile  bool
 	probeInterval time.Duration
 	closeTimeout  time.Duration
 	stallTimeout  time.Duration
-	// failures counts consecutive supervisor probe/retrieve failures. It drives
-	// exponential backoff in pollSleep and is reset on any successful probe.
+	// failures counts consecutive failed polls and drives the backoff in
+	// pollSleep. Only the supervisor goroutine uses it.
 	failures int
 	supDone  chan struct{}
-	// probeCh/probeRes implement a reusable, long-lived probe worker so repeated
-	// size probes (every probeInterval) do not allocate a fresh goroutine,
-	// channel, and result struct each time. probeSize and the supervisor both
-	// route FileSize calls through probe.
-	probeCh  chan func() (int64, error)
-	probeRes chan probeResult
-}
-
-type probeResult struct {
-	sz  int64
-	err error
 }
 
 var _ remote.Streamer = (*Streamer)(nil)
@@ -458,24 +477,9 @@ func NewStreamer(ctx context.Context, cfg Config) (*Streamer, error) { //nolint:
 		return nil, errors.New("validation failed: remote_file_path required to stream a remote log")
 	}
 
-	client, err := dialClient(cfg)
+	client, err := connect(cfg)
 	if err != nil {
-		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
-			return nil, ce
-		}
-
-		return nil, fmt.Errorf("failed to connect to %s:%d: %w", cfg.Host, cfg.Port, err)
-	}
-
-	if err := client.Login(cfg.Username, cfg.Password); err != nil {
-		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
-			_ = client.Quit()
-			return nil, ce
-		}
-
-		_ = client.Quit()
-
-		return nil, fmt.Errorf("ftp: login failed: %w", err)
+		return nil, err
 	}
 
 	tmpFile, err := os.CreateTemp("", "glogg-ftp-*.log")
@@ -500,20 +504,26 @@ func NewStreamer(ctx context.Context, cfg Config) (*Streamer, error) { //nolint:
 		probeInterval: streamProbeInterval,
 		closeTimeout:  streamCloseTimeout,
 		stallTimeout:  stall,
-		probeCh:       make(chan func() (int64, error), 1),
-		probeRes:      make(chan probeResult, 1),
 	}
-	go s.probeWorker()
 
 	if s.cfg.Progress != nil {
 		s.cfg.Progress("connecting", 0, 0)
 	}
 
-	if total, ok := s.probeSize(ctx); ok {
+	total, err := s.probe(ctx)
+	if err == nil {
 		s.remoteTotal = total
 	}
 
-	if err := s.initialSync(ctx); err != nil {
+	// A server without SIZE is fine, but an unanswered probe still owns the
+	// control connection, so nothing else may be sent on it.
+	if !errors.Is(err, context.DeadlineExceeded) {
+		err = s.initialSync(ctx)
+	}
+
+	if err != nil {
+		close(s.supDone) // no supervisor was started: Close must not wait for it
+
 		if cerr := s.Close(); cerr != nil {
 			slog.Warn("ftp: failed to close streamer after initial sync failure", "err", cerr)
 		}
@@ -526,81 +536,145 @@ func NewStreamer(ctx context.Context, cfg Config) (*Streamer, error) { //nolint:
 	return s, nil
 }
 
-// probeWorker is the long-lived goroutine that services FileSize probes through
-// a reused channel/struct, avoiding a per-poll goroutine + channel allocation.
-func (s *Streamer) probeWorker() {
-	for fn := range s.probeCh {
-		sz, err := fn()
-		s.probeRes <- probeResult{sz: sz, err: err}
-	}
+// conn returns the current control connection (reconnect may replace it).
+func (s *Streamer) conn() *ftp.ServerConn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.client
 }
 
-// probe runs fn on the probe worker, racing its result against ctx/stopCh. The
-// result channel is buffered so a cancelled caller that never reads still lets
-// the worker deliver and accept the next probe (no goroutine/value leak).
-func (s *Streamer) probe(ctx context.Context, fn func() (int64, error)) (int64, error) {
-	select {
-	case s.probeCh <- fn:
-	case <-ctx.Done():
-		return 0, fmt.Errorf("ftp: probe cancelled: %w", ctx.Err())
-	case <-s.stopCh:
-		return 0, errors.New("ftp: streamer closed before probe completed")
-	}
+// probe asks the server for the current size of the remote file.
+func (s *Streamer) probe(ctx context.Context) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, streamProbeTimeout)
+	defer cancel()
 
-	select {
-	case r := <-s.probeRes:
-		return r.sz, r.err
-	case <-ctx.Done():
-		return 0, fmt.Errorf("ftp: probe cancelled: %w", ctx.Err())
-	case <-s.stopCh:
-		return 0, errors.New("ftp: streamer closed before probe completed")
-	}
-}
+	client := s.conn()
 
-// probeSize reads the remote file size (best-effort progress denominator).
-func (s *Streamer) probeSize(ctx context.Context) (int64, bool) {
-	sz, err := s.probe(ctx, func() (int64, error) {
-		return s.client.FileSize(s.cfg.RemoteFilePath)
+	return withCancel(ctx, s.stopCh, func() (int64, error) {
+		return client.FileSize(s.cfg.RemoteFilePath)
 	})
-	if err != nil {
-		return 0, false
+}
+
+// retr opens a transfer of the remote file from offset. No answer within
+// streamProbeTimeout means the control connection is dead.
+func (s *Streamer) retr(ctx context.Context, client *ftp.ServerConn, offset int64) (*ftp.Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, streamProbeTimeout)
+	defer cancel()
+
+	return withCancel(ctx, s.stopCh, func() (*ftp.Response, error) {
+		return client.RetrFrom(s.cfg.RemoteFilePath, uint64(offset)) //nolint:gosec // offset >= 0
+	})
+}
+
+// copyGuarded copies resp to w and counts the bytes in s.downloaded. The copy
+// fails when ctx is cancelled, Close fires, or nothing arrives for
+// stallTimeout: a data connection has no read deadline of its own.
+func (s *Streamer) copyGuarded(ctx context.Context, w io.Writer, resp *ftp.Response, limit int64) (int64, error) {
+	var got atomic.Int64
+
+	done := make(chan struct{})
+	reason := make(chan error, 1)
+
+	go func() {
+		stop := func(err error) {
+			reason <- err
+
+			_ = resp.SetDeadline(time.Now())
+		}
+
+		ticker := time.NewTicker(s.stallTimeout)
+		defer ticker.Stop()
+
+		last := int64(0)
+
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				stop(fmt.Errorf("ftp: transfer cancelled: %w", ctx.Err()))
+				return
+			case <-s.stopCh:
+				stop(errors.New("ftp: streamer closed during transfer"))
+				return
+			case <-ticker.C:
+				now := got.Load()
+				if now == last {
+					stop(fmt.Errorf("ftp: transfer stalled: no data for %s", s.stallTimeout))
+					return
+				}
+
+				last = now
+			}
+		}
+	}()
+
+	src := io.Reader(resp)
+	if limit >= 0 {
+		src = io.LimitReader(resp, limit)
 	}
 
-	return sz, true
-}
+	n, err := io.Copy(countingWriter{w: w, counters: [2]*atomic.Int64{&got, &s.downloaded}}, src)
 
-const progressThrottle = 200 * time.Millisecond
+	close(done)
 
-// countingWriter counts bytes flowing into the temp file and reports throttled
-// download progress through cfg.Progress.
-type countingWriter struct {
-	w        io.Writer
-	s        *Streamer
-	lastEmit time.Time
-}
-
-func (cw *countingWriter) Write(p []byte) (int, error) {
-	n, err := cw.w.Write(p)
-	if n > 0 {
-		done := cw.s.downloaded.Add(int64(n))
-		cw.maybeEmit(done)
+	select {
+	case rerr := <-reason:
+		return n, rerr // the cause; err is only the read deadline it set
+	default:
 	}
 
 	return n, err
 }
 
-func (cw *countingWriter) maybeEmit(done int64) {
-	if cw.s.cfg.Progress == nil {
-		return
+const progressThrottle = 200 * time.Millisecond
+
+// countingWriter adds the bytes written through it to its counters.
+type countingWriter struct {
+	w        io.Writer
+	counters [2]*atomic.Int64
+}
+
+func (cw countingWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	for _, c := range cw.counters {
+		c.Add(int64(n))
 	}
 
-	now := time.Now()
-	if now.Sub(cw.lastEmit) < progressThrottle {
-		return
+	return n, err
+}
+
+// reportProgress emits download progress every progressThrottle until the
+// returned function is called, which emits the final state.
+func (s *Streamer) reportProgress() func() {
+	if s.cfg.Progress == nil {
+		return func() {}
 	}
 
-	cw.lastEmit = now
-	cw.s.cfg.Progress("downloading", done, cw.s.remoteTotal)
+	emit := func() { s.cfg.Progress("downloading", s.downloaded.Load(), s.remoteTotal) }
+	emit()
+
+	done := make(chan struct{})
+
+	go func() {
+		ticker := time.NewTicker(progressThrottle)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				emit()
+			}
+		}
+	}()
+
+	return func() {
+		close(done)
+		emit()
+	}
 }
 
 // initialSync performs the one-time full copy of the remote file into the local
@@ -617,11 +691,9 @@ func (s *Streamer) initialSync(ctx context.Context) error {
 	return s.initialSyncSequential(ctx)
 }
 
-// initialSyncSequential is the original single-stream initial sync using RETR.
+// initialSyncSequential is the single-stream initial sync using RETR.
 func (s *Streamer) initialSyncSequential(ctx context.Context) error {
-	r, err := withCancel(ctx, s.stopCh, func() (*ftp.Response, error) {
-		return s.client.Retr(s.cfg.RemoteFilePath)
-	})
+	r, err := s.retr(ctx, s.conn(), 0)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve remote file %s: %w", s.cfg.RemoteFilePath, err)
 	}
@@ -632,356 +704,247 @@ func (s *Streamer) initialSyncSequential(ctx context.Context) error {
 		return fmt.Errorf("failed to seek temp file: %w", err)
 	}
 
-	if s.cfg.Progress != nil {
-		s.cfg.Progress("downloading", 0, s.remoteTotal)
-	}
+	defer s.reportProgress()()
 
-	cw := &countingWriter{w: s.tmpFile, s: s}
-	if _, err := io.Copy(cw, r); err != nil && !errors.Is(err, io.EOF) {
+	if _, err := s.copyGuarded(ctx, s.tmpFile, r, -1); err != nil {
 		return fmt.Errorf("failed to copy remote file %s: %w", s.cfg.RemoteFilePath, err)
-	}
-
-	if s.cfg.Progress != nil {
-		s.cfg.Progress("downloading", s.downloaded.Load(), s.remoteTotal)
 	}
 
 	return nil
 }
 
-// initialSyncParallel performs the initial sync using concurrent range downloads
-// via multiple FTP connections (REST + RETR). Each range is downloaded independently
-// and written to the correct offset in the pre-allocated temp file.
+// initialSyncParallel performs the initial sync using concurrent range
+// downloads (REST + RETR). If any range fails or comes up short (a connection
+// limit, no REST support, a file truncated meanwhile) the copy starts over as
+// one sequential stream: a mirror with a hole in it must never be served.
 func (s *Streamer) initialSyncParallel(ctx context.Context) error {
 	if s.remoteTotal <= 0 {
 		// Unknown size, fall back to sequential
 		return s.initialSyncSequential(ctx)
 	}
 
-	// Pre-allocate the temp file to the full remote size
+	err := s.downloadRanges(ctx)
+	if err == nil {
+		return nil
+	}
+
+	if ctx.Err() != nil {
+		return err
+	}
+
+	slog.Warn("ftp: parallel sync failed, falling back to sequential",
+		"remote", s.cfg.RemoteFilePath, "err", err)
+
+	if err := s.tmpFile.Truncate(0); err != nil {
+		return fmt.Errorf("failed to reset temp file: %w", err)
+	}
+
+	s.downloaded.Store(0)
+
+	return s.initialSyncSequential(ctx)
+}
+
+// downloadRanges fills the temp file with parallelSyncWorkers concurrent range
+// downloads and returns the first failure.
+func (s *Streamer) downloadRanges(ctx context.Context) error {
 	if err := s.tmpFile.Truncate(s.remoteTotal); err != nil {
-		slog.Warn("ftp: failed to pre-allocate temp file, falling back to sequential",
-			"remote", s.cfg.RemoteFilePath, "err", err)
-		return s.initialSyncSequential(ctx)
+		return fmt.Errorf("failed to pre-allocate temp file: %w", err)
 	}
 
-	// Ensure we start at the beginning
-	if _, err := s.tmpFile.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("failed to seek temp file: %w", err)
-	}
+	ctx, cancel := context.WithCancel(ctx) // the first failure stops the others
+	defer cancel()
 
-	// Calculate range boundaries
-	rangeSize := s.remoteTotal / parallelSyncWorkers
-	if rangeSize == 0 {
-		rangeSize = s.remoteTotal
-	}
+	defer s.reportProgress()()
 
-	type rangeResult struct {
-		index int
-		start int64
-		end   int64
-		n     int64
-		err   error
-	}
+	rangeSize := max(s.remoteTotal/parallelSyncWorkers, 1)
+	errs := make(chan error, parallelSyncWorkers)
+	workers := 0
 
-	results := make(chan rangeResult, parallelSyncWorkers)
-	var wg sync.WaitGroup
-
-	// Progress tracking
-	var totalDownloaded atomic.Int64
-	progressDone := make(chan struct{})
-	if s.cfg.Progress != nil {
-		s.cfg.Progress("downloading", 0, s.remoteTotal)
-		go func() {
-			ticker := time.NewTicker(progressThrottle)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-progressDone:
-					return
-				case <-ticker.C:
-					done := totalDownloaded.Load()
-					s.cfg.Progress("downloading", done, s.remoteTotal)
-				}
-			}
-		}()
-	}
-
-	// Launch workers for each range
-	for i := range parallelSyncWorkers {
-		start := int64(i) * rangeSize
-		end := start + rangeSize
+	for i := range int64(parallelSyncWorkers) {
+		start, end := i*rangeSize, (i+1)*rangeSize
 		if i == parallelSyncWorkers-1 {
 			end = s.remoteTotal // Last worker gets the remainder
 		}
+
 		if start >= end {
 			continue
 		}
 
-		wg.Add(1)
-		go func(idx int, rangeStart, rangeEnd int64) {
-			defer wg.Done()
+		workers++
 
-			n, err := s.downloadRange(ctx, rangeStart, rangeEnd)
-			results <- rangeResult{index: idx, start: rangeStart, end: rangeEnd, n: n, err: err}
-		}(i, start, end)
+		go func() { errs <- s.downloadRange(ctx, start, end) }()
 	}
 
-	// Wait for all workers
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	// Collect results
-	var totalBytes int64
 	var firstErr error
-	for r := range results {
-		if r.err != nil && firstErr == nil {
-			firstErr = r.err
+
+	for range workers {
+		if err := <-errs; err != nil && firstErr == nil {
+			firstErr = err
+
+			cancel()
 		}
-		totalBytes += r.n
-		totalDownloaded.Add(r.n)
 	}
 
-	close(progressDone)
+	return firstErr
+}
 
-	if s.cfg.Progress != nil {
-		s.cfg.Progress("downloading", totalDownloaded.Load(), s.remoteTotal)
+// downloadRange downloads the byte range [start, end) of the remote file and
+// writes it at the same offset of the temp file. It uses its own connection:
+// an FTP control connection runs one transfer at a time.
+func (s *Streamer) downloadRange(ctx context.Context, start, end int64) error {
+	client, err := withCancel(ctx, s.stopCh, func() (*ftp.ServerConn, error) { return connect(s.cfg) })
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Quit() }()
+
+	r, err := s.retr(ctx, client, start)
+	if err != nil {
+		return err
 	}
 
-	if firstErr != nil {
-		return firstErr
+	// No r.Close(): it waits for the server's reply to a transfer that is cut
+	// short on purpose. An expired deadline and Quit release the connections.
+	defer func() { _ = r.SetDeadline(time.Now()) }()
+
+	want := end - start
+
+	n, err := s.copyGuarded(ctx, io.NewOffsetWriter(s.tmpFile, start), r, want)
+	if err == nil && n != want {
+		err = io.ErrUnexpectedEOF
 	}
 
-	// Verify total bytes match expected
-	if totalBytes != s.remoteTotal {
-		slog.Warn("ftp: parallel sync byte count mismatch",
-			"expected", s.remoteTotal, "got", totalBytes,
-			"remote", s.cfg.RemoteFilePath)
-		// Not a hard error - the file might be slightly different
+	if err != nil {
+		return fmt.Errorf("range %d-%d: got %d of %d bytes: %w", start, end, n, want, err)
 	}
 
 	return nil
 }
 
-// downloadRange downloads a single byte range [start, end) of the remote file
-// using FTP RETR with offset (RetrFrom) and writes it to the correct offset in the temp file.
-func (s *Streamer) downloadRange(ctx context.Context, start, end int64) (int64, error) {
-	// Use RETR with offset for byte-range retrieval
-	r, err := withCancel(ctx, s.stopCh, func() (*ftp.Response, error) {
-		//nolint:gosec // RetrFrom expects uint64; start >= 0 guaranteed by caller
-		return s.client.RetrFrom(s.cfg.RemoteFilePath, uint64(start))
-	})
+// reconnect replaces the control connection unless cause is a plain server
+// reply (e.g. "550 no such file"), which proves that the connection works. 421
+// is the server closing it. It returns false when retrying is pointless or
+// harmful: the certificate no longer matches the pin, or the server rejects
+// the login (repeating it can lock the account).
+func (s *Streamer) reconnect(cause error) bool {
+	if te, ok := errors.AsType[*textproto.Error](cause); ok && te.Code != ftp.StatusNotAvailable {
+		return true
+	}
+
+	client, err := withCancel(context.Background(), s.stopCh, func() (*ftp.ServerConn, error) { return connect(s.cfg) })
 	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = r.Close() }()
+		_, unknown := errors.AsType[*CertUnknownError](err)
+		_, mismatch := errors.AsType[*CertMismatchError](err)
+		te, isReply := errors.AsType[*textproto.Error](err)
 
-	// Limit to exactly countBytes
-	countBytes := end - start
-	reader := io.LimitReader(r, countBytes)
+		if unknown || mismatch || (isReply && te.Code == ftp.StatusNotLoggedIn) {
+			slog.Error("ftp: reconnect rejected; live tail stopped", "remote", s.cfg.RemoteFilePath, "err", err)
+			return false
+		}
 
-	// Write to temp file at the correct offset
-	if _, err := s.tmpFile.Seek(start, io.SeekStart); err != nil {
-		return 0, fmt.Errorf("failed to seek temp file for range %d-%d: %w", start, end, err)
-	}
-
-	cw := &countingWriter{w: s.tmpFile, s: s}
-	n, cerr := io.Copy(cw, reader)
-
-	if cerr != nil && !errors.Is(cerr, io.EOF) {
-		return n, fmt.Errorf("failed to download range %d-%d: %w", start, end, cerr)
+		return true
 	}
 
-	return n, nil
+	s.mu.Lock()
+	old := s.client
+	s.client = client
+	s.mu.Unlock()
+
+	_ = old.Quit()
+
+	slog.Info("ftp: reconnected", "remote", s.cfg.RemoteFilePath)
+
+	return true
 }
 
 // startSupervisor polls the remote size every probeInterval and appends newly
 // written bytes (RetrFrom) or restarts from zero on rotation (Truncate). It
 // exits promptly on Close.
-func (s *Streamer) startSupervisor() { //nolint:gocyclo // streamer lifecycle is inherently branchy
+func (s *Streamer) startSupervisor() {
 	defer close(s.supDone)
 
+	// The initial copy already mirrored the file up to here.
+	info, err := s.tmpFile.Stat()
+	if err != nil {
+		slog.Error("ftp: cannot stat temp file; live tail disabled", "remote", s.cfg.RemoteFilePath, "err", err)
+		return
+	}
+
+	offset := info.Size()
+
 	for {
+		offset, err = s.pollOnce(offset)
+
 		select {
 		case <-s.stopCh:
 			return
 		default:
 		}
 
-		path := s.cfg.RemoteFilePath
-
-		sz, err := s.probe(context.Background(), func() (int64, error) { //nolint:gosec // background supervisor, not request-scoped
-			return s.client.FileSize(path)
-		})
-		if err != nil {
-			s.mu.Lock()
-			s.failures++
-			s.mu.Unlock()
-			slog.Warn("ftp: size probe failed; retrying", "remote", path, "err", err)
-
-			if !s.pollSleep() {
-				return
-			}
-
-			continue
-		}
-
-		// Successful probe: reset failure backoff.
-		s.mu.Lock()
-		s.failures = 0
-		s.mu.Unlock()
-
-		cur := s.offset
-		if sz == int64(cur) { //nolint:gosec // file offset fits in int64 for expected log sizes
-			if !s.pollSleep() {
-				return
-			}
-
-			continue
-		}
-
-		var (
-			resp *ftp.Response
-			rerr error
-		)
-
-		if sz < int64(cur) { //nolint:gosec // file offset fits in int64 for expected log sizes
-			// Rotation: restart the mirror from byte 0 of the new file.
-			if terr := s.tmpFile.Truncate(0); terr != nil {
-				slog.Warn("ftp: failed to truncate temp file after rotation", "err", terr)
-			}
-
-			if _, serr := s.tmpFile.Seek(0, io.SeekStart); serr != nil {
-				slog.Warn("ftp: failed to rewind temp file after rotation", "err", serr)
-			}
-
-			s.offset = 0
-			cur = 0
-			resp, rerr = withCancel(context.Background(), s.stopCh, func() (*ftp.Response, error) {
-				return s.client.Retr(path)
-			})
+		if err == nil {
+			s.failures = 0
 		} else {
-			resp, rerr = withCancel(context.Background(), s.stopCh, func() (*ftp.Response, error) {
-				return s.client.RetrFrom(path, cur)
-			})
-		}
-
-		if rerr != nil {
-			s.mu.Lock()
 			s.failures++
-			s.mu.Unlock()
-			slog.Warn("ftp: retrieve failed; retrying", "remote", path, "err", rerr)
 
-			if !s.pollSleep() {
-				return
+			if s.failures == 1 || s.failures%20 == 0 {
+				slog.Warn("ftp: tail poll failed; retrying", "remote", s.cfg.RemoteFilePath,
+					"consecutive_failures", s.failures, "err", err)
 			}
-
-			continue
 		}
-
-		// Successful retrieve: reset failure backoff.
-		s.mu.Lock()
-		s.failures = 0
-		s.mu.Unlock()
-
-		func() {
-			s.mu.Lock()
-			s.activeResp = resp
-			s.mu.Unlock()
-			stopWatch := s.watchStall(s.offset)
-
-			defer func() {
-				stopWatch()
-				s.mu.Lock()
-				s.activeResp = nil
-				s.mu.Unlock()
-
-				_ = resp.Close()
-			}()
-
-			if _, err := s.tmpFile.Seek(0, io.SeekEnd); err != nil {
-				slog.Warn("ftp: failed to seek temp file for append", "err", err)
-			}
-
-			cw := &countingWriter{w: s.tmpFile, s: s}
-
-			n, cerr := io.Copy(cw, resp)
-			if cerr != nil && !errors.Is(cerr, io.EOF) {
-				slog.Warn("ftp: tail copy failed", "remote", path, "err", cerr)
-			}
-
-			s.offset += uint64(n) //nolint:gosec // bytes read from a stream is non-negative
-		}()
 
 		if !s.pollSleep() {
+			return
+		}
+
+		if err != nil && !s.reconnect(err) {
 			return
 		}
 	}
 }
 
-// watchStall launches a goroutine that detects a silently-dead tail link: if no
-// new bytes are appended (s.offset does not advance) for stallTimeout while a
-// tail copy is in progress, it forces the active data connection's read deadline
-// so io.Copy unblocks and the supervisor can exit/retry. It returns a stop
-// function that must be called when the copy ends; it is also cancelled via
-// stopCh, so it cannot leak.
-func (s *Streamer) watchStall(startOffset uint64) func() {
-	done := make(chan struct{})
+// pollOnce brings the mirror, which holds offset bytes, up to date and returns
+// its new length.
+func (s *Streamer) pollOnce(offset int64) (int64, error) {
+	size, err := s.probe(context.Background())
+	if err != nil {
+		return offset, fmt.Errorf("size probe: %w", err)
+	}
 
-	go func() {
-		lastOffset := startOffset
-		lastProgress := time.Now()
+	if size == offset {
+		return offset, nil
+	}
 
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-done:
-				return
-			case <-s.stopCh:
-				return
-			case <-ticker.C:
-				cur := s.offset
-				if cur > lastOffset {
-					lastOffset = cur
-					lastProgress = time.Now()
-
-					continue
-				}
-
-				if time.Since(lastProgress) >= s.stallTimeout {
-					s.mu.Lock()
-
-					if s.activeResp != nil {
-						_ = s.activeResp.SetDeadline(time.Now().Add(2 * time.Second))
-					}
-
-					s.mu.Unlock()
-					slog.Error("ftp: tail stall detected; aborting stream",
-						"remote", s.cfg.RemoteFilePath)
-
-					return
-				}
-			}
+	if size < offset {
+		// Rotation: restart the mirror from byte 0 of the new file.
+		if err := s.tmpFile.Truncate(0); err != nil {
+			return offset, fmt.Errorf("truncate temp file after rotation: %w", err)
 		}
-	}()
 
-	return func() { close(done) }
+		offset = 0
+	}
+
+	if _, err := s.tmpFile.Seek(offset, io.SeekStart); err != nil {
+		return offset, fmt.Errorf("seek temp file: %w", err)
+	}
+
+	resp, err := s.retr(context.Background(), s.conn(), offset)
+	if err != nil {
+		return offset, fmt.Errorf("retrieve: %w", err)
+	}
+	defer func() { _ = resp.Close() }()
+
+	n, err := s.copyGuarded(context.Background(), s.tmpFile, resp, -1)
+
+	return offset + n, err
 }
 
-// pollSleep waits probeInterval (with exponential backoff after consecutive
-// failures), or returns false if Close fired meanwhile.
+// pollSleep waits probeInterval, doubled for every consecutive failure up to
+// streamMaxBackoff. It returns false if Close fired meanwhile.
 func (s *Streamer) pollSleep() bool {
-	s.mu.Lock()
-	failures := s.failures
-	s.mu.Unlock()
-
-	delay := streamProbeInterval
-	if failures > 0 {
-		// 30s * 2^(failures-1), capped at 5 minutes.
-		delay = min(streamProbeInterval*time.Duration(1<<(failures-1)), 5*time.Minute)
+	delay := s.probeInterval
+	if s.failures > 0 {
+		// The exponent is capped: an overflowing shift gives a zero delay.
+		delay = min(delay<<min(s.failures-1, 10), streamMaxBackoff)
 	}
 
 	t := time.NewTimer(delay)
@@ -1040,12 +1003,6 @@ func (s *Streamer) Close() error { //nolint:gocyclo // streamer lifecycle is inh
 	s.closed = true
 	close(s.stopCh)
 
-	// Unblock a parked tail read by setting a deadline on the active data
-	// connection so the supervisor can observe stopCh and exit promptly.
-	if s.activeResp != nil {
-		_ = s.activeResp.SetDeadline(time.Now().Add(2 * time.Second))
-	}
-
 	s.mu.Unlock()
 
 	select {
@@ -1054,10 +1011,6 @@ func (s *Streamer) Close() error { //nolint:gocyclo // streamer lifecycle is inh
 		slog.Error("ftp: timed out waiting for tail supervisor; proceeding with teardown",
 			"remote", s.cfg.RemoteFilePath)
 	}
-
-	// The supervisor has exited, so no further s.probe call can race with this
-	// close; stop the probe worker goroutine to avoid a leak.
-	close(s.probeCh)
 
 	s.mu.Lock()
 
@@ -1107,24 +1060,9 @@ func NewLister(cfg Config) (*Lister, error) {
 		cfg.Port = 21
 	}
 
-	client, err := dialClient(cfg)
+	client, err := connect(cfg)
 	if err != nil {
-		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
-			return nil, ce
-		}
-
-		return nil, fmt.Errorf("failed to connect to %s:%d: %w", cfg.Host, cfg.Port, err)
-	}
-
-	if err := client.Login(cfg.Username, cfg.Password); err != nil {
-		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
-			_ = client.Quit()
-			return nil, ce
-		}
-
-		_ = client.Quit()
-
-		return nil, fmt.Errorf("ftp: login failed: %w", err)
+		return nil, err
 	}
 
 	return &Lister{cfg: cfg, client: client, stopCh: make(chan struct{})}, nil
@@ -1165,7 +1103,7 @@ func (l *Lister) ListDir(ctx context.Context, path string) ([]remote.DirEntry, e
 		case ftp.EntryTypeFile: // regular files keep the default kind "file"
 		}
 
-		full := filepath.Join(path, e.Name)
+		full := gopath.Join(path, e.Name) // remote paths use "/" on every OS
 		out = append(out, remote.DirEntry{
 			Name:    e.Name,
 			Path:    full,

@@ -239,7 +239,7 @@ Resolve SSH connection, authentication, host key, and follow issues.
 
 ### Resolution
 
-1. Reconnect: close tab, reopen from Recent
+1. Wait: GoFLE reconnects on its own. It stops if the host key changed or the login was rejected; then close the tab and reopen it from Recent
 2. Increase SSH keepalive: server `ClientAliveInterval 30` in `sshd_config`
 3. For log rotation: ensure GoFLE reopens file (automatic on size decrease)
 4. Reduce poll interval: not currently configurable (fixed 2s)

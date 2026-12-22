@@ -224,6 +224,11 @@ func (c Config) Validate() error {
 }
 
 const (
+	// keepAliveInterval / keepAliveTimeout: how often an open connection is
+	// checked and how long a reply may take before it is declared dead. A quiet
+	// tail has nothing to send, so without this a dropped route goes unnoticed.
+	keepAliveInterval = 30 * time.Second
+	keepAliveTimeout  = 15 * time.Second
 	// streamProbeInterval: how often the supervisor probes remote size to
 	// detect rotation (local truncation hands off to the poller's rebuild).
 	streamProbeInterval = 30 * time.Second
@@ -312,6 +317,9 @@ type Streamer struct {
 	// newRemoteStream is the seam between the supervisor and the SSH transport:
 	// real impl wraps client.NewSession; tests inject scripted streams.
 	newRemoteStream func(cmd string) (stdout, stderr io.Reader, wait func() error, abort func(), err error)
+	// redial opens a replacement connection with the same credentials and
+	// host-key check. Nil in tests that script newRemoteStream.
+	redial func(ctx context.Context) (*ssh.Client, error)
 	// sf deduplicates concurrent dials to the same address. Streamer previously
 	// cached *ssh.Client per-address, but ssh.Client holds mutable transport
 	// state and was raced by concurrent users (tail goroutine, searches) — the
@@ -503,6 +511,9 @@ func NewStreamerContext(ctx context.Context, cfg Config) (*Streamer, error) { //
 	s.probeTimeout = streamProbeTimeout
 	s.abortGrace = streamAbortGrace
 	s.newRemoteStream = s.openRemoteStream
+	s.redial = func(ctx context.Context) (*ssh.Client, error) {
+		return dialContext(ctx, address, sshConfig)
+	}
 
 	// Best-effort total for determinate progress; a failed probe only degrades
 	// the UI to an indeterminate spinner.
@@ -511,6 +522,8 @@ func NewStreamerContext(ctx context.Context, cfg Config) (*Streamer, error) { //
 	}
 
 	if err := s.initialSync(ctx); err != nil {
+		close(s.supDone) // no supervisor was started: Close must not wait for it
+
 		if cerr := s.Close(); cerr != nil {
 			slog.Warn("ssh: failed to close streamer after initial sync failure", "err", cerr)
 		}
@@ -524,9 +537,115 @@ func NewStreamerContext(ctx context.Context, cfg Config) (*Streamer, error) { //
 	// lose its live tail the moment it was successfully opened.
 	s.endOpenPhase()
 
+	go keepAlive(client, s.stopCh)
 	go s.startSupervisor()
 
 	return s, nil
+}
+
+func (s *Streamer) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.closed
+}
+
+// keepAlive closes client once it stops answering, so that reads parked on a
+// dead connection fail and the supervisor reconnects. It ends with the client.
+func keepAlive(client *ssh.Client, stopCh <-chan struct{}) {
+	ticker := time.NewTicker(keepAliveInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-ticker.C:
+		}
+
+		reply := make(chan error, 1)
+
+		go func() {
+			_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+			reply <- err
+		}()
+
+		select {
+		case err := <-reply:
+			if err == nil {
+				continue
+			}
+		case <-time.After(keepAliveTimeout):
+		case <-stopCh:
+			return
+		}
+
+		_ = client.Close()
+
+		return
+	}
+}
+
+// reconnect replaces the SSH connection after opening a session on it failed
+// with cause. An SSH session cannot outlive its connection, so without a new
+// one the tail would retry on a dead client forever. It returns false when
+// retrying is pointless or harmful: the host key no longer matches, or the
+// server rejects the login (repeating it can lock the account).
+func (s *Streamer) reconnect(cause error) bool {
+	// The server answered and refused the session: the connection is alive.
+	if _, refused := errors.AsType[*ssh.OpenChannelError](cause); refused || s.redial == nil {
+		return true
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		select {
+		case <-s.stopCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	client, err := s.redial(ctx)
+	if err != nil {
+		_, unknown := errors.AsType[*HostKeyUnknownError](err)
+		_, mismatch := errors.AsType[*HostKeyMismatchError](err)
+
+		if unknown || mismatch || strings.Contains(err.Error(), "unable to authenticate") {
+			slog.Error("ssh: reconnect rejected; live tail stopped",
+				"remote", s.cfg.RemoteFilePath, "err", err)
+
+			return false
+		}
+
+		return true
+	}
+
+	s.mu.Lock()
+
+	if s.closed {
+		s.mu.Unlock()
+
+		_ = client.Close()
+
+		return false
+	}
+
+	old := s.client
+	s.client = client
+	s.mu.Unlock()
+
+	if old != nil {
+		_ = old.Close()
+	}
+
+	slog.Info("ssh: reconnected", "remote", s.cfg.RemoteFilePath)
+
+	go keepAlive(client, s.stopCh)
+
+	return true
 }
 
 // getOrCreateClient dials the SSH server for this streamer's address. It uses a
@@ -844,199 +963,172 @@ func (s *Streamer) initialSyncSequential(ctx context.Context) error {
 }
 
 // initialSyncParallel performs the initial sync using concurrent range downloads
-// via multiple SSH sessions. Each range is downloaded independently and written
-// to the correct offset in the pre-allocated temp file.
+// via multiple SSH sessions. Each range is written at its own offset of the
+// pre-allocated temp file. If any range fails or comes up short (no dd on the
+// remote, a session limit, a file truncated meanwhile) the copy starts over as
+// one sequential stream: a mirror with a hole in it must never be served.
 func (s *Streamer) initialSyncParallel(ctx context.Context) error {
 	if s.remoteTotal <= 0 {
 		// Unknown size, fall back to sequential
 		return s.initialSyncSequential(ctx)
 	}
 
-	// Pre-allocate the temp file to the full remote size
-	if err := s.tmpFile.Truncate(s.remoteTotal); err != nil {
-		slog.Warn("ssh: failed to pre-allocate temp file, falling back to sequential",
-			"remote", s.cfg.RemoteFilePath, "err", err)
-		return s.initialSyncSequential(ctx)
+	err := s.downloadRanges(ctx)
+	if err == nil {
+		return nil
 	}
 
-	// Ensure we start at the beginning
+	if ctx.Err() != nil || s.isClosed() {
+		return err
+	}
+
+	slog.Warn("ssh: parallel sync failed, falling back to sequential",
+		"remote", s.cfg.RemoteFilePath, "err", err)
+
+	if err := s.tmpFile.Truncate(0); err != nil {
+		return fmt.Errorf("failed to reset temp file: %w", err)
+	}
+
 	if _, err := s.tmpFile.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("failed to seek temp file: %w", err)
 	}
 
-	// Calculate range boundaries
-	rangeSize := s.remoteTotal / parallelSyncWorkers
-	if rangeSize == 0 {
-		rangeSize = s.remoteTotal
+	s.downloaded.Store(0)
+
+	return s.initialSyncSequential(ctx)
+}
+
+// downloadRanges fills the temp file with parallelSyncWorkers concurrent range
+// downloads and returns the first failure.
+func (s *Streamer) downloadRanges(ctx context.Context) error {
+	if err := s.tmpFile.Truncate(s.remoteTotal); err != nil {
+		return fmt.Errorf("failed to pre-allocate temp file: %w", err)
 	}
 
-	type rangeResult struct {
-		index int
-		start int64
-		end   int64
-		n     int64
-		err   error
-	}
+	ctx, cancel := context.WithCancel(ctx) // the first failure stops the others
+	defer cancel()
 
-	results := make(chan rangeResult, parallelSyncWorkers)
-	var wg sync.WaitGroup
-
-	// Progress tracking
-	var totalDownloaded atomic.Int64
-	progressDone := make(chan struct{})
 	if s.cfg.Progress != nil {
+		progressDone := make(chan struct{})
+		defer close(progressDone)
+
 		s.cfg.Progress("downloading", 0, s.remoteTotal)
+
 		go func() {
 			ticker := time.NewTicker(progressThrottle)
 			defer ticker.Stop()
+
 			for {
 				select {
 				case <-progressDone:
 					return
 				case <-ticker.C:
-					done := totalDownloaded.Load()
-					s.cfg.Progress("downloading", done, s.remoteTotal)
+					s.cfg.Progress("downloading", s.downloaded.Load(), s.remoteTotal)
 				}
 			}
 		}()
 	}
 
-	// Launch workers for each range
-	for i := range parallelSyncWorkers {
-		start := int64(i) * rangeSize
-		end := start + rangeSize
+	rangeSize := max(s.remoteTotal/parallelSyncWorkers, 1)
+	errs := make(chan error, parallelSyncWorkers)
+	workers := 0
+
+	for i := range int64(parallelSyncWorkers) {
+		start, end := i*rangeSize, (i+1)*rangeSize
 		if i == parallelSyncWorkers-1 {
 			end = s.remoteTotal // Last worker gets the remainder
 		}
+
 		if start >= end {
 			continue
 		}
 
-		wg.Add(1)
-		go func(idx int, rangeStart, rangeEnd int64) {
-			defer wg.Done()
+		workers++
 
-			n, err := s.downloadRange(ctx, rangeStart, rangeEnd)
-			results <- rangeResult{index: idx, start: rangeStart, end: rangeEnd, n: n, err: err}
-		}(i, start, end)
+		go func() { errs <- s.downloadRange(ctx, start, end) }()
 	}
 
-	// Wait for all workers
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	// Collect results
-	var totalBytes int64
 	var firstErr error
-	for r := range results {
-		if r.err != nil && firstErr == nil {
-			firstErr = r.err
+
+	for range workers {
+		if err := <-errs; err != nil && firstErr == nil {
+			firstErr = err
+
+			cancel()
 		}
-		totalBytes += r.n
-		totalDownloaded.Add(r.n)
 	}
 
-	close(progressDone)
-
-	if s.cfg.Progress != nil {
-		s.cfg.Progress("downloading", totalDownloaded.Load(), s.remoteTotal)
-	}
-
-	if firstErr != nil {
-		return firstErr
-	}
-
-	// Verify total bytes match expected
-	if totalBytes != s.remoteTotal {
-		slog.Warn("ssh: parallel sync byte count mismatch",
-			"expected", s.remoteTotal, "got", totalBytes,
-			"remote", s.cfg.RemoteFilePath)
-		// Not a hard error - the file might be slightly different
-	}
-
-	return nil
+	return firstErr
 }
 
-// downloadRange downloads a single byte range [start, end) of the remote file
-// using `dd` and writes it to the correct offset in the temp file.
-func (s *Streamer) downloadRange(ctx context.Context, start, end int64) (int64, error) {
-	// Use `dd` for precise byte-range copying: dd if=/path bs=1 skip=start count=length
-	// Note: `dd` with bs=1 is slow; we use a larger block size and calculate skip/count accordingly.
-	blockSize := int64(64 * 1024) // 64KB blocks
-	skipBlocks := start / blockSize
-	skipBytes := start % blockSize
-	countBytes := end - start
-	countBlocks := (countBytes + blockSize - 1) / blockSize // ceiling
+// byteCounter adds the bytes written through it to n.
+type byteCounter struct {
+	w io.Writer
+	n *atomic.Int64
+}
 
-	// Adjust for partial first block
+func (c byteCounter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n.Add(int64(n))
+
+	return n, err
+}
+
+// downloadRange downloads the byte range [start, end) of the remote file with
+// `dd` and writes it at the same offset of the temp file. Anything but the full
+// range is an error.
+func (s *Streamer) downloadRange(ctx context.Context, start, end int64) error {
+	// dd addresses whole blocks (bs=1 would be very slow), so read the blocks
+	// that cover the range and drop the bytes before start.
+	const blockSize = int64(64 * 1024)
+
+	lead := start % blockSize
+	want := end - start
+	blocks := (lead + want + blockSize - 1) / blockSize
+
 	cmd := fmt.Sprintf("dd if=%s bs=%d skip=%d count=%d 2>/dev/null",
-		shellQuote(s.cfg.RemoteFilePath), blockSize, skipBlocks, countBlocks)
+		shellQuote(s.cfg.RemoteFilePath), blockSize, start/blockSize, blocks)
 
 	stdout, stderr, wait, abort, err := s.newRemoteStream(cmd)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer abort()
 
-	// Drain stderr to avoid blocking the remote command
 	_ = drainStderr(stderr)
 
-	// We need to handle the skipBytes offset in the first block
-	// The dd command reads from skipBlocks*blockSize, so we need to skip the first skipBytes
-	reader := stdout
-	if skipBytes > 0 {
-		// Wrap to skip the first skipBytes
-		reader = &offsetReader{r: stdout, skip: skipBytes}
+	copyDone := make(chan struct{})
+	abortErr := make(chan error, 1)
+
+	go s.watchInitialCopy(ctx, abort, copyDone, abortErr)
+
+	_, err = io.CopyN(io.Discard, stdout, lead)
+
+	var n int64
+	if err == nil {
+		// OffsetWriter, not Seek+Write: the ranges share one descriptor and
+		// therefore one file position.
+		w := byteCounter{w: io.NewOffsetWriter(s.tmpFile, start), n: &s.downloaded}
+		n, err = io.Copy(w, io.LimitReader(stdout, want))
 	}
 
-	// Limit to exactly countBytes
-	reader = io.LimitReader(reader, countBytes)
+	close(copyDone)
 
-	// Write to temp file at the correct offset
-	if _, err := s.tmpFile.Seek(start, io.SeekStart); err != nil {
-		return 0, fmt.Errorf("failed to seek temp file for range %d-%d: %w", start, end, err)
+	select {
+	case werr := <-abortErr:
+		return werr
+	default:
 	}
 
-	cw := &countingWriter{w: s.tmpFile, s: s}
-	n, cerr := io.Copy(cw, reader)
-
-	// Wait for the command to complete
-	if err := wait(); err != nil {
-		if cerr == nil {
-			cerr = err
-		}
+	if n == want {
+		return nil
 	}
 
-	if cerr != nil && !errors.Is(cerr, io.EOF) {
-		return n, fmt.Errorf("failed to download range %d-%d: %w", start, end, cerr)
+	if err == nil || errors.Is(err, io.EOF) {
+		err = errors.Join(io.ErrUnexpectedEOF, wait())
 	}
 
-	return n, nil
-}
-
-// offsetReader wraps an io.Reader to skip the first n bytes.
-type offsetReader struct {
-	r    io.Reader
-	skip int64
-}
-
-func (or *offsetReader) Read(p []byte) (int, error) {
-	if or.skip > 0 {
-		skipBuf := make([]byte, min(int(or.skip), len(p)))
-		n, err := or.r.Read(skipBuf)
-		or.skip -= int64(n)
-		if err != nil {
-			return 0, err
-		}
-		if or.skip > 0 {
-			// Need more data to skip
-			return or.Read(p)
-		}
-		return or.r.Read(p)
-	}
-	return or.r.Read(p)
+	return fmt.Errorf("range %d-%d: got %d of %d bytes: %w", start, end, n, want, err)
 }
 
 // drainStderr copies the remote command's stderr (bounded to 4 KiB) into a
@@ -1240,7 +1332,7 @@ func (s *Streamer) startSupervisor() { //nolint:gocyclo,funlen // streamer lifec
 
 			s.warnThrottled("ssh: failed to open tail stream", err, offset)
 
-			if !s.backoffSleep(&fails) {
+			if !s.backoffSleep(&fails) || !s.reconnect(err) {
 				return
 			}
 
@@ -1264,8 +1356,15 @@ func (s *Streamer) startSupervisor() { //nolint:gocyclo,funlen // streamer lifec
 			err error
 		}, 1)
 
+		// streamed counts this session's bytes while it runs: the rotation check
+		// must compare the remote size with everything mirrored so far, not with
+		// the offset the session started from.
+		var streamed atomic.Int64
+
+		opened := time.Now()
+
 		go func() {
-			n, perr := s.pump(stdout)
+			n, perr := s.pump(stdout, &streamed)
 			pumpCh <- struct {
 				n   int64
 				err error
@@ -1298,7 +1397,10 @@ func (s *Streamer) startSupervisor() { //nolint:gocyclo,funlen // streamer lifec
 
 				break waitLoop
 			case <-probeTimer.C:
-				if rsize, ok := s.probeRemoteSize(); ok && rsize < offset+n {
+				// Read before the probe: bytes that arrive during it could
+				// exceed the reported size without any rotation.
+				mirrored := offset + streamed.Load()
+				if rsize, ok := s.probeRemoteSize(); ok && rsize < mirrored {
 					rotating = true
 					break waitLoop
 				}
@@ -1330,6 +1432,13 @@ func (s *Streamer) startSupervisor() { //nolint:gocyclo,funlen // streamer lifec
 		}
 
 		offset += n
+
+		// A session that lived for a while was healthy: its end starts a new
+		// failure series instead of inheriting old backoff and log throttling.
+		if time.Since(opened) > s.reconnectMax {
+			fails = 0
+			s.fetchFailures = 0
+		}
 
 		switch {
 		case closed:
@@ -1483,12 +1592,12 @@ func (s *Streamer) warnAlways(msg string, err error, n int64, stderrTail string)
 // by the supervisor lifecycle (one live stream at a time). The copy itself is not
 // directly interruptible — it is unblocked by tearing its session down, which the
 // supervisor does when Close fires.
-func (s *Streamer) pump(stdout io.Reader) (int64, error) {
+func (s *Streamer) pump(stdout io.Reader, streamed *atomic.Int64) (int64, error) {
 	if _, err := s.tmpFile.Seek(0, io.SeekEnd); err != nil {
 		return 0, fmt.Errorf("failed to seek temp file: %w", err)
 	}
 
-	n, err := io.Copy(s.tmpFile, stdout)
+	n, err := io.Copy(byteCounter{w: s.tmpFile, n: streamed}, stdout)
 
 	return n, err
 }
@@ -1509,8 +1618,12 @@ func (s *Streamer) openRemoteStream(cmd string) (io.Reader, io.Reader, func() er
 	resCh := make(chan opened, 1)
 	errCh := make(chan error, 1)
 
+	s.mu.Lock()
+	client := s.client // reconnect may replace it
+	s.mu.Unlock()
+
 	go func() {
-		sess, err := s.client.NewSession()
+		sess, err := client.NewSession()
 		if err != nil {
 			errCh <- fmt.Errorf("failed to open SSH session: %w", err)
 			return
@@ -1918,6 +2031,12 @@ func (l *Lister) ListDir(ctx context.Context, path string) ([]remote.DirEntry, e
 
 	if err := validateRemotePath(path); err != nil {
 		return nil, err
+	}
+
+	// find would read a relative path that starts with one of these as an option
+	// or an expression, quoted or not.
+	if strings.ContainsRune("-(!,", rune(path[0])) {
+		path = "./" + path
 	}
 
 	// GNU coreutils: print every entry one level deep as a NUL-terminated

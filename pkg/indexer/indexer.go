@@ -14,100 +14,38 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-// ErrPathTraversal is returned when a file path attempts to escape allowed directories.
-var ErrPathTraversal = errors.New("path traversal attempt blocked")
+// ErrNotRegularFile is returned for directories, devices, pipes and sockets.
+var ErrNotRegularFile = errors.New("not a regular file")
 
-// allowedBaseDirs returns the list of base directories that are allowed for file access.
-// This includes the user's home directory, current working directory, and common log directories.
-func allowedBaseDirs() ([]string, error) {
-	var dirs []string
-
-	// User's home directory
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, home)
-	}
-
-	// Current working directory
-	if cwd, err := os.Getwd(); err == nil {
-		dirs = append(dirs, cwd)
-	}
-
-	// Common system log directories (read-only for most users, but included for completeness)
-	systemDirs := []string{
-		"/var/log",
-		"/var/log/nginx",
-		"/var/log/apache2",
-		"/var/log/httpd",
-		"/var/log/mysql",
-		"/var/log/postgresql",
-	}
-	for _, d := range systemDirs {
-		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
-			dirs = append(dirs, d)
-		}
-	}
-
-	// Temp directory (for tests and temporary files)
-	if tmpDir := os.TempDir(); tmpDir != "" {
-		dirs = append(dirs, tmpDir)
-	}
-
-	// Deduplicate and resolve symlinks
-	seen := make(map[string]bool)
-	var result []string
-	for _, d := range dirs {
-		resolved, err := filepath.EvalSymlinks(d)
-		if err != nil {
-			resolved = d
-		}
-		if !seen[resolved] {
-			seen[resolved] = true
-			result = append(result, resolved)
-		}
-	}
-
-	return result, nil
-}
-
-// validateFilePath resolves symlinks in path and ensures it's within allowed base directories.
-func validateFilePath(path string) error {
-	// Resolve symlinks in the path
-	resolvedPath, err := filepath.EvalSymlinks(path)
+// openRegular opens path for reading. Any file the user may read is allowed, but
+// only a regular one: a pipe would block the open and a device has no end.
+func openRegular(path string) (*os.File, os.FileInfo, error) {
+	info, err := os.Stat(path)
 	if err != nil {
-		// If we can't resolve symlinks (e.g., file doesn't exist yet), use the path as-is
-		resolvedPath = path
+		return nil, nil, err
 	}
 
-	// Make absolute
-	absPath, err := filepath.Abs(resolvedPath)
+	if !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("%w: %s", ErrNotRegularFile, path)
+	}
+
+	file, err := os.Open(path) //nolint:gosec // the user chooses the file; OS permissions apply
 	if err != nil {
-		return fmt.Errorf("failed to resolve absolute path: %w", err)
+		return nil, nil, err
 	}
 
-	allowed, err := allowedBaseDirs()
-	if err != nil {
-		return fmt.Errorf("failed to get allowed directories: %w", err)
+	if info, err = file.Stat(); err != nil {
+		_ = file.Close()
+		return nil, nil, err
 	}
 
-	for _, base := range allowed {
-		// Ensure base has a trailing separator for prefix matching
-		base = filepath.Clean(base)
-		if !strings.HasSuffix(base, string(filepath.Separator)) {
-			base += string(filepath.Separator)
-		}
-		if strings.HasPrefix(absPath, base) {
-			return nil // Path is within allowed directory
-		}
-	}
-
-	return fmt.Errorf("%w: %s not in allowed directories", ErrPathTraversal, path)
+	return file, info, nil
 }
 
 // Sentinel read-guard errors. Dynamic detail (line index, byte length) is
@@ -136,6 +74,25 @@ type LevelCount struct {
 	LineIndex int64 // The exclusive line index this count covers (0-based, up to this line)
 	Errors    int64
 	Warns     int64
+}
+
+// levelTotals is a running count of level markers.
+type levelTotals struct{ errs, warns int64 }
+
+// add counts the marker of one line, given its first bytes.
+func (t *levelTotals) add(line []byte) {
+	if len(line) > levelScanWindow {
+		line = line[:levelScanWindow]
+	}
+
+	switch {
+	case bytes.Contains(line, levelTokenError),
+		bytes.Contains(line, levelTokenFatal),
+		bytes.Contains(line, levelTokenPanic):
+		t.errs++
+	case bytes.Contains(line, levelTokenWarn):
+		t.warns++
+	}
 }
 
 // levelCountInterval is the granularity at which LevelCount snapshots are stored.
@@ -257,9 +214,12 @@ type FileIndexer struct {
 	// levelCounts stores cumulative level marker counts at regular intervals
 	// (every levelCountInterval lines). Used for O(1) level stats retrieval.
 	levelCounts []LevelCount
-	mu          sync.RWMutex
-	file        *os.File
-	isClosed    bool
+	// levelRun is the running total behind levelCounts, up to the last indexed
+	// line. Tail growth continues from it, so snapshots stay cumulative.
+	levelRun levelTotals
+	mu       sync.RWMutex
+	file     *os.File
+	isClosed bool
 	// rebuilt is set by UpdateIndex when a rotation/truncation forced the
 	// offset table to be rebuilt from scratch. TakeRebuiltFlag consumes it so
 	// callers (the tail poller) can discard stale per-line state that points at
@@ -283,6 +243,25 @@ type FileIndexer struct {
 	// and the file would stay stuck at zero lines; the flag makes the next
 	// UpdateIndex retry the rebuild instead.
 	rebuildPending bool
+	// truncated is set when the file is an incomplete copy of a compressed log.
+	truncated bool
+}
+
+// SetTruncated marks the indexed file as an incomplete copy of a compressed log.
+func (fi *FileIndexer) SetTruncated(truncated bool) {
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+
+	fi.truncated = truncated
+}
+
+// Truncated reports whether the end of a compressed log was cut off at
+// MaxDecompressedSize.
+func (fi *FileIndexer) Truncated() bool {
+	fi.mu.RLock()
+	defer fi.mu.RUnlock()
+
+	return fi.truncated
 }
 
 // NewFileIndexer opens a log file and builds an in-memory byte-offset index.
@@ -307,23 +286,9 @@ type FileIndexer struct {
 //	defer idx.Close()
 //	fmt.Printf("Indexed %d lines\n", idx.TotalLines())
 func NewFileIndexer(filePath string) (*FileIndexer, error) {
-	// Validate path to prevent path traversal via symlinks
-	if err := validateFilePath(filePath); err != nil {
-		return nil, err
-	}
-
-	file, err := os.Open(filePath) //nolint:gosec // user-provided path is intended
+	file, info, err := openRegular(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file %s: %w", filePath, err)
-	}
-
-	info, err := file.Stat()
-	if err != nil {
-		if cerr := file.Close(); cerr != nil {
-			slog.Warn("indexer: failed to close file after stat failure", "path", filePath, "err", cerr)
-		}
-
-		return nil, fmt.Errorf("failed to stat file %s: %w", filePath, err)
 	}
 
 	// Estimate the line count from file size to pre-size the offset slice. We
@@ -409,9 +374,10 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 		fi.offsets.append(0)
 		// Initialize levelCounts with a zero entry at line 0
 		fi.levelCounts = []LevelCount{{LineIndex: 0, Errors: 0, Warns: 0}}
+		fi.levelRun = levelTotals{}
 	}
 
-	levelCounts, err := appendLineOffsetsWithLevels(fi.file, &fi.offsets, fi.levelCounts, startOffset, limit, fi.filePath)
+	levelCounts, err := appendLineOffsetsWithLevels(fi.file, &fi.offsets, fi.levelCounts, &fi.levelRun, startOffset, limit, fi.filePath)
 	fi.levelCounts = levelCounts
 
 	return err
@@ -425,7 +391,8 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 // offsets are absolute) and limit is the file size the scan is bounded by.
 // levelCounts must already contain a zero entry at LineIndex 0 if starting
 // from an empty file, or the appropriate prefix if continuing from an existing
-// index.
+// index. run is the running level total those counts were taken from; it is
+// advanced in place, so an incremental scan continues it.
 //
 // The buffered reader is taken from indexReaderPool (C1): the scan runs on
 // every tail UpdateIndex tick and every rotation rebuild, and a fresh
@@ -433,20 +400,32 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 // the function only counts bytes and hands out NO references into the bufio
 // internal buffer — and the deferred Put covers all return paths; the next Get
 // always Resets first.
-func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts []LevelCount, startOffset, limit int64, path string) ([]LevelCount, error) {
+func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts []LevelCount, run *levelTotals, startOffset, limit int64, path string) ([]LevelCount, error) {
 	reader, ok := indexReaderPool.Get().(*bufio.Reader)
 	if !ok {
-		return nil, fmt.Errorf("pool returned unexpected type")
+		return levelCounts, fmt.Errorf("pool returned unexpected type")
 	}
 	reader.Reset(r)
 	defer indexReaderPool.Put(reader)
 
 	currentOffset := startOffset
 
-	// Current running counts
-	var errs, warns int64
-	// Next line index that will get a levelCount entry (set on first line append)
-	var nextLevelCountIndex int64
+	// finishLine records a line that ends at end; head is its first fragment.
+	finishLine := func(end int64, head []byte) {
+		offsets.append(end)
+		run.add(head)
+
+		if n := int64(offsets.len() - 1); n%levelCountInterval == 0 {
+			levelCounts = append(levelCounts, LevelCount{LineIndex: n, Errors: run.errs, Warns: run.warns})
+		}
+	}
+
+	// A line longer than the reader's buffer arrives in fragments, but the level
+	// marker sits in the first one, which the next read overwrites.
+	var (
+		headBuf [levelScanWindow]byte
+		headLen int
+	)
 
 	// ReadSlice hands back views into the reader's internal buffer instead of
 	// allocating a fresh []byte per line like ReadBytes (~10M allocations when
@@ -463,63 +442,29 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts 
 		case rerr == nil:
 			// Fragment ends with '\n': the line is complete.
 			currentOffset += consumed
-			if consumed > 0 {
-				offsets.append(currentOffset)
 
-				// Check for level tokens in this line (first levelScanWindow bytes)
-				lineBytes := frag[:len(frag)-1] // exclude '\n'
-				if len(lineBytes) > levelScanWindow {
-					lineBytes = lineBytes[:levelScanWindow]
-				}
-				if containsLevelToken(lineBytes, levelTokenError) ||
-					containsLevelToken(lineBytes, levelTokenFatal) ||
-					containsLevelToken(lineBytes, levelTokenPanic) {
-					errs++
-				} else if containsLevelToken(lineBytes, levelTokenWarn) {
-					warns++
-				}
-
-				nextLevelCountIndex = int64(offsets.len() - 1) // line index just added
-				if nextLevelCountIndex%levelCountInterval == 0 {
-					levelCounts = append(levelCounts, LevelCount{
-						LineIndex: nextLevelCountIndex,
-						Errors:    errs,
-						Warns:     warns,
-					})
-				}
+			if headLen > 0 {
+				finishLine(currentOffset, headBuf[:headLen])
+				headLen = 0
+			} else {
+				finishLine(currentOffset, frag[:len(frag)-1])
 			}
 
 			consumed = 0
 		case errors.Is(rerr, bufio.ErrBufferFull):
 			// Buffer filled mid-line: keep accumulating fragments.
-			// We can't check for level tokens until we have the full line.
+			if headLen == 0 {
+				headLen = copy(headBuf[:], frag)
+			}
 		case errors.Is(rerr, io.EOF):
 			// Trailing content without a final newline: recorded only while
 			// still inside the scan limit, matching the original semantics.
 			if consumed > 0 && currentOffset+consumed < limit {
-				offsets.append(currentOffset + consumed)
-
-				// Check for level tokens in this partial line
-				lineBytes := frag
-				if len(lineBytes) > levelScanWindow {
-					lineBytes = lineBytes[:levelScanWindow]
-				}
-				if containsLevelToken(lineBytes, levelTokenError) ||
-					containsLevelToken(lineBytes, levelTokenFatal) ||
-					containsLevelToken(lineBytes, levelTokenPanic) {
-					errs++
-				} else if containsLevelToken(lineBytes, levelTokenWarn) {
-					warns++
+				if headLen > 0 {
+					frag = headBuf[:headLen]
 				}
 
-				nextLevelCountIndex = int64(offsets.len() - 1)
-				if nextLevelCountIndex%levelCountInterval == 0 {
-					levelCounts = append(levelCounts, LevelCount{
-						LineIndex: nextLevelCountIndex,
-						Errors:    errs,
-						Warns:     warns,
-					})
-				}
+				finishLine(currentOffset+consumed, frag)
 			}
 
 			return levelCounts, nil
@@ -527,11 +472,6 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts 
 			return levelCounts, fmt.Errorf("failed to index %s: %w", path, rerr)
 		}
 	}
-}
-
-// containsLevelToken reports whether the token appears in the given bytes.
-func containsLevelToken(haystack, needle []byte) bool {
-	return bytes.Contains(haystack, needle)
 }
 
 // UpdateIndex checks if the file has changed since the last scan and refreshes
@@ -574,11 +514,25 @@ func (fi *FileIndexer) UpdateIndex() (int, error) {
 		return 0, fmt.Errorf("failed to stat %s: %w", fi.filePath, err)
 	}
 
+	newFile, newInfo, err := fi.openReplacement(info)
+	if err != nil {
+		fi.mu.Unlock()
+		return 0, fmt.Errorf("failed to open the rotated file %s: %w", fi.filePath, err)
+	}
+
+	if newFile != nil {
+		if cerr := fi.file.Close(); cerr != nil {
+			slog.Warn("indexer: failed to close the rotated file", "path", fi.filePath, "err", cerr)
+		}
+
+		fi.file, info = newFile, newInfo
+	}
+
 	switch {
 	// Truncation / log rotation: the file shrank. The existing offsets point
 	// past the new end of file, so the table has to be rebuilt from scratch.
 	// A previous rebuild that failed mid-scan is retried here too.
-	case fi.rebuildPending, info.Size() < fi.fileSize:
+	case newFile != nil, fi.rebuildPending, info.Size() < fi.fileSize:
 		file := fi.file
 		newSize := info.Size()
 		fi.fileSize = newSize
@@ -608,12 +562,31 @@ func (fi *FileIndexer) UpdateIndex() (int, error) {
 
 	oldLineCount := max(fi.offsets.len()-1, 0)
 
+	prevSize := fi.fileSize
 	fi.fileSize = info.Size()
+
 	if err := fi.scanIndexUnlocked(fi.fileSize); err != nil {
+		// Keep the old size so the next poll sees growth and retries; lines
+		// indexed before the failure stay valid.
+		fi.fileSize = prevSize
 		return 0, err
 	}
 
 	return fi.offsets.len() - 1 - oldLineCount, nil
+}
+
+// openReplacement opens the file that now has the log's name, or returns nil if
+// that is still the open one (current). This is how logrotate rotates by
+// default: it renames the log and creates a new one. While the new file is
+// missing or empty the old one stays open, since the writer may still use it.
+// The caller holds fi.mu.
+func (fi *FileIndexer) openReplacement(current os.FileInfo) (*os.File, os.FileInfo, error) {
+	info, err := os.Stat(fi.filePath)
+	if err != nil || info.Size() == 0 || !info.Mode().IsRegular() || os.SameFile(info, current) {
+		return nil, nil, nil //nolint:nilerr // a missing file is a rotation in progress
+	}
+
+	return openRegular(fi.filePath)
 }
 
 // rebuildIndex re-indexes a rotated/truncated file of newSize bytes and installs
@@ -635,7 +608,9 @@ func (fi *FileIndexer) rebuildIndex(file *os.File, newSize int64) (int, error) {
 	offsets.append(0)
 	levelCounts := []LevelCount{{LineIndex: 0, Errors: 0, Warns: 0}}
 
-	levelCounts, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, 0, newSize), &offsets, levelCounts, 0, newSize, fi.filePath)
+	var run levelTotals
+
+	levelCounts, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, 0, newSize), &offsets, levelCounts, &run, 0, newSize, fi.filePath)
 	if err != nil {
 		// rebuildPending stays set: the table is empty and fileSize already
 		// matches the file, so only the flag can bring the next poll back here.
@@ -653,6 +628,7 @@ func (fi *FileIndexer) rebuildIndex(file *os.File, newSize int64) (int, error) {
 	offsets.clip()
 	fi.offsets = offsets
 	fi.levelCounts = levelCounts
+	fi.levelRun = run
 	fi.rebuildPending = false
 	fi.rebuilt = true
 

@@ -11,7 +11,7 @@ import (
 )
 
 // ftpCertsFile is the FTPS certificate trust store (lines "host sha256hex"),
-// shared by the GUI (app_remote.go resolveFTPCertStore) and the CLI.
+// shared by the GUI and the CLI.
 const ftpCertsFile = "ftp_certs"
 
 // FTPCertsPath returns the path to the FTPS certificate trust store. It must

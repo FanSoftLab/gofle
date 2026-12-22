@@ -4,7 +4,6 @@ import (
 	"GoFLE/pkg/config"
 	"GoFLE/pkg/remote"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -33,28 +32,6 @@ func TestRemotePathDisplay(t *testing.T) {
 	}
 }
 
-func TestResolveFTPCertStoreWithKnownHostsPath(t *testing.T) {
-	cfg := remote.Config{
-		KnownHostsPath: "/custom/ftp_certs",
-	}
-
-	got := resolveFTPCertStore(cfg)
-	if got != "/custom/ftp_certs" {
-		t.Fatalf("resolveFTPCertStore = %q, want %q", got, "/custom/ftp_certs")
-	}
-}
-
-func TestResolveFTPCertStoreDefault(t *testing.T) {
-	cfg := remote.Config{}
-	got := resolveFTPCertStore(cfg)
-
-	// Should contain the app dir name and ftp_certs.
-	expectedSuffix := filepath.Join("gofle", "ftp_certs")
-	if len(got) < len(expectedSuffix) || got[len(got)-len(expectedSuffix):] != expectedSuffix {
-		t.Fatalf("resolveFTPCertStore default = %q, want suffix %q", got, expectedSuffix)
-	}
-}
-
 func TestAckFTPCertNoPending(t *testing.T) {
 	cfg := config.NewTestConfig(t)
 	app := &App{
@@ -74,8 +51,8 @@ func TestAckFTPCertNoPending(t *testing.T) {
 }
 
 func TestAckFTPCertWritesCertTrust(t *testing.T) {
-	certStorePath := filepath.Join(t.TempDir(), "ftp_certs")
 	cfg := config.NewTestConfig(t)
+	certStorePath := cfg.FTPCertsPath()
 
 	app := &App{
 		cfg: cfg,
@@ -89,7 +66,7 @@ func TestAckFTPCertWritesCertTrust(t *testing.T) {
 				Username:       "alice",
 				RemoteFilePath: "/var/log/app.log",
 				TLSMode:        "explicit",
-				KnownHostsPath: certStorePath,
+				KnownHostsPath: "/from/the/frontend", // must be ignored
 			},
 		},
 	}

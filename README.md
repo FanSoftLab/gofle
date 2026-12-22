@@ -69,14 +69,16 @@ Press **F1** in the app for the built-in help (Ukrainian / English, searchable).
 **Viewing**
 
 - Instant open of multi-GB files: one indexing pass, no file content in RAM.
-- Live tail: a background poller appends new lines without a full reload.
+- Live tail: a background poller appends new lines without a full reload and
+  follows logs that logrotate renames or truncates.
+- `.gz` and `.tar.gz` logs open directly (up to 10 GB unpacked).
 - Tabs with colored groups, drag-to-reorder and session restore.
 - Ukrainian / English UI; light, dark and system themes.
 
 **Search**
 
 - Parallel engine across all CPU cores; substring or regex, case, invert.
-- Secondary **AND**, **Nearby** (pattern within N lines before/after), **Exclude**,
+- Secondary **AND** / **OR**, **Nearby** (pattern within N lines before/after), **Exclude**,
   **Levels**, **Time** window, **Range** (whole file, from cursor, line numbers).
 - Context lines around each match, **Top unique** match texts, saved **presets**.
 - Distinct highlight colors for primary, AND, nearby and exclude terms.
@@ -106,7 +108,7 @@ Primary query ──► parallel index scan ──► Secondary AND (same line)
 | --- | --- | --- |
 | **Substring / Regex** | Match each line | Parallel workers; a regex without metacharacters runs as substring; lines without a required literal skip the regex engine |
 | **Case / Invert** | Sensitivity and non-match mode | Applied in the engine, no second pass |
-| **Secondary AND** | Line must also match a second pattern | Refines primary hits when only AND changes |
+| **Secondary AND** | Line must also match a second pattern | Refines primary hits when only AND or the filters change |
 | **Nearby** | Another pattern within N lines | One post-pass; overlapping windows read once; window ≤ 200 |
 | **Levels** | Keep ERROR / WARN / INFO / DEBUG / OTHER | Prefix scan of match lines only |
 | **Time** | Keep lines with a timestamp in range | RFC 3339 and syslog-like layouts; optional "require timestamp" |
@@ -267,7 +269,7 @@ Root targets (`gofle_cli <file>`, `gofle_cli ssh://…`) always open the viewer.
 - **Stored passwords stay in the backend.** The UI only learns that a password is
   saved. **Settings → Remember passwords** turns saving off and deletes saved ones.
 - **Host keys and certificates** are pinned on first use, after you confirm the fingerprint.
-- **Temp files** for remote logs are deleted when the tab closes.
+- **Temp files** for remote logs are deleted when the tab closes or the app exits.
 - **No telemetry.**
 
 Details and reporting: [SECURITY.md](SECURITY.md).
@@ -404,11 +406,12 @@ flowchart LR
    `App.GetLogLines(tabID, start, count)`.
 3. **Tail.** A 500 ms ticker calls `Indexer.UpdateIndex()`, which appends new
    lines and emits `file_updated`. An active search re-scans only the new range
-   (`SearchEngine.SearchRange`).
+   (`SearchEngine.SearchRange`); after a rotation it runs again over the new file.
 4. **Search.** `SearchEngine` splits the range into 3000-line chunks across
    `runtime.NumCPU()` workers and merges the results in order.
 5. **Remote.** `ssh.Streamer` / `ftp.Streamer` copy the file to a temp file and
-   keep appending; from there it is a local file.
+   keep appending, reconnecting when the connection drops; from there it is a
+   local file.
 
 </details>
 

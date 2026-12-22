@@ -46,7 +46,7 @@ local user is trusted. Key security measures include:
 | **Config files** | Directory forced to 0700 and files to 0600 on every start |
 | **SSH host keys** | Verified against OpenSSH `known_hosts`; TOFU on first connect with fingerprint confirmation |
 | **FTPS certificates** | Pinned in `~/.config/gofle/ftp_certs`; unknown certs require explicit trust |
-| **Temp files** | Remote logs streamed to `os.CreateTemp()` with `GoFLE-ssh-*.log` prefix; auto-deleted on tab close |
+| **Temp files** | Remote logs streamed to `os.CreateTemp()` with `GoFLE-ssh-*.log` prefix; auto-deleted on tab close and on exit |
 | **No telemetry** | Zero network calls except explicit SSH/FTP connections initiated by user |
 | **No auto-update** | No background update checks or binary downloads |
 

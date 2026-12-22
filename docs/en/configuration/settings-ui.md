@@ -63,9 +63,9 @@ Document every user-facing setting in the GoFLE Settings dialog.
 | **Connection Timeout** | `5`–`120` sec | `15` | Seconds to wait for SSH/FTP connection before abort. |
 | **Download Silence Timeout** | `10`–`300` sec | `30` | Abort if no bytes received for this long during initial download. Slow but active transfers not affected. |
 | **Auto-Accept Host Key** | `On`, `Off` | `Off` | **Dangerous**: store unknown SSH host key / FTPS cert without prompting. Unsafe on untrusted networks. |
-| **Failed Attempt Limit** | `1`–`10` | `3` | After this many failed connections to one host, pause further tries. |
-| **Attempt Window** | `1`–`60` min | `10` | Time span for counting failed attempts. |
-| **Lockout Duration** | `1`–`120` min | `15` | Minutes to block new attempts after limit exceeded. |
+| **Failed Attempt Limit** | `1`–`100` | `20` | After this many failed connections to one host, pause further tries. Successful connections and directory browsing do not count. |
+| **Attempt Window** | `1`–`120` min | `5` | Time span for counting failed attempts. |
+| **Lockout Duration** | `1`–`120` min | `1` | Minutes to block new attempts after limit exceeded. |
 
 ## Settings Persistence
 

@@ -9,10 +9,10 @@ import (
 )
 
 // pollFileUpdates is invoked by the 500 ms ticker. For each tab it appends newly
-// written lines to the index, re-runs the active search over just the new range,
+// written lines to the index, extends the active search to them (refreshSearch),
 // and emits a file_updated runtime event so the UI can refresh.
 //
-//nolint:gocyclo,nestif,funlen // per-tab poll loop with rotation/append branches is inherently long, branchy and nested
+//nolint:gocyclo,funlen // the per-tab poll body runs inline in its worker goroutine
 func (a *App) pollFileUpdates() {
 	a.mu.RLock()
 
@@ -63,11 +63,7 @@ func (a *App) pollFileUpdates() {
 				return
 			}
 
-			opts := t.LastSearchOpts
-			gen := t.searchGen
 			t.mu.Unlock()
-
-			oldTotal := t.Indexer.TotalLines()
 
 			added, err := t.Indexer.UpdateIndex()
 			if err != nil {
@@ -95,81 +91,39 @@ func (a *App) pollFileUpdates() {
 				return
 			}
 
+			// Consumed on every tick: a rebuild can leave added at 0.
+			rebuilt := t.Indexer.TakeRebuiltFlag()
+
+			// The lines changed even if the search fails, so the UI is told
+			// anyway; the search catches up on a later tick.
+			searched, searchErr := a.refreshSearch(t)
+
 			t.mu.Lock()
 			t.pollFailures = 0
-			t.mu.Unlock()
 
-			// Rotation/truncation rebuilt the offset table: the previously stored
-			// MatchedLines now point at invalid line indices, so re-run the full
-			// search and REPLACE the set rather than appending (O6).
-			if t.Indexer.TakeRebuiltFlag() {
-				newTotal := t.Indexer.TotalLines()
-				matchCount := 0
-
-				if opts.Query != "" {
-					matches, searchErr := t.Searcher.SearchRange(a.ctx, opts, 0, newTotal)
-					if searchErr != nil {
-						// The lines themselves still changed — refresh the UI
-						// with a zero count rather than skipping the emit and
-						// leaving the view stale; the failure is logged here.
-						slog.Warn("tail re-search after rotation failed", "tab_id", t.ID, "err", searchErr)
-					} else {
-						t.mu.Lock()
-						t.MatchedLines = matches
-						matchCount = len(t.MatchedLines)
-						t.mu.Unlock()
-					}
-				} else {
-					t.mu.Lock()
-					t.MatchedLines = make([]int64, 0)
-					t.mu.Unlock()
-				}
-
-				a.emitEvent("file_updated", map[string]any{
-					"tab_id":      t.ID,
-					"total_lines": newTotal,
-					"file_size":   t.Indexer.FileSize(),
-					"added_lines": added,
-					"match_count": matchCount,
-				})
-				t.mu.Lock()
-				t.pollSkip = 0
-				t.mu.Unlock()
-
-				return
+			if searchErr != nil {
+				t.searchFailures++
+			} else {
+				t.searchFailures = 0
 			}
 
-			if added > 0 {
-				newTotal := t.Indexer.TotalLines()
-				matchCount := 0
+			searchFailures := t.searchFailures
+			matchCount := len(t.MatchedLines)
+			changed := rebuilt || added > 0 || searched
 
-				if opts.Query != "" {
-					newMatches, searchErr := t.Searcher.SearchRange(a.ctx, opts, oldTotal, newTotal)
-					if searchErr != nil {
-						// Emit with the last known count (the appended lines are
-						// real); the failed extension is logged, not swallowed.
-						slog.Warn("tail search over appended lines failed", "tab_id", t.ID, "err", searchErr)
-						t.mu.Lock()
-						matchCount = len(t.MatchedLines)
-						t.mu.Unlock()
-					} else {
-						t.mu.Lock()
-						// B6: a newer UI search may have replaced MatchedLines
-						// while SearchRange ran; only append if our snapshot is
-						// still current, otherwise the range is already present.
-						if t.searchGen == gen {
-							t.MatchedLines = append(t.MatchedLines, newMatches...)
-						}
+			if changed {
+				t.pollSkip = 0
+			} else {
+				t.pollSkip = 9 // idle: 9 skipped ticks at 500 ms is about 5 s
+			}
 
-						matchCount = len(t.MatchedLines)
-						t.mu.Unlock()
-					}
-				} else {
-					t.mu.Lock()
-					matchCount = len(t.MatchedLines)
-					t.mu.Unlock()
-				}
+			t.mu.Unlock()
 
+			if searchFailures == 1 || (searchFailures > 0 && searchFailures%120 == 0) {
+				slog.Warn("tail search failed", "tab_id", t.ID, "consecutive_failures", searchFailures, "err", searchErr)
+			}
+
+			if changed {
 				a.emitEvent("file_updated", map[string]any{
 					"tab_id":      t.ID,
 					"total_lines": t.Indexer.TotalLines(),
@@ -177,15 +131,6 @@ func (a *App) pollFileUpdates() {
 					"added_lines": added,
 					"match_count": matchCount,
 				})
-				// Active tab: reset backoff so it stays at the 500 ms cadence.
-				t.mu.Lock()
-				t.pollSkip = 0
-				t.mu.Unlock()
-			} else {
-				// No new data this tick: back off. 9 skipped ticks at 500 ms ≈ 5 s.
-				t.mu.Lock()
-				t.pollSkip = 9
-				t.mu.Unlock()
 			}
 		}(tab)
 	}

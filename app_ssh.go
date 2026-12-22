@@ -82,7 +82,7 @@ func (a *App) OpenSSHFile(sshCfg SSHConfig) (*FileStatsResponse, error) {
 			stats, err = a.openSSHStream(sshCfg, sshPathDisplay, sshSummary, "")
 		}
 		if err != nil {
-			a.recordConnFailure(sshCfg.Host, sshCfg.Port)
+			a.recordConnError(sshCfg.Host, sshCfg.Port, err)
 			if hkErr, ok := errors.AsType[*ssh.HostKeyUnknownError](err); ok {
 				// Stash the connection + the known_hosts line so AcceptSSHHost can
 				// persist the host and retry once the user trusts it.
@@ -148,7 +148,7 @@ func (a *App) AcceptSSHHost(host string) (*FileStatsResponse, error) {
 
 	stats, err := a.openSSHStream(cfg, sshPathDisplay, sshSummary, "")
 	if err != nil {
-		a.recordConnFailure(cfg.Host, cfg.Port)
+		a.recordConnError(cfg.Host, cfg.Port, err)
 		return nil, fmt.Errorf("failed to reopen %s after trusting host key: %w", sshPathDisplay, err)
 	}
 
@@ -195,7 +195,7 @@ func (a *App) ListSSHFiles(sshCfg SSHConfig, path string) ([]ssh.DirEntry, error
 		ConnectTimeout: connectTO,
 		StallTimeout:   stallTO,
 	}
-	key := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	key := browseKey(cfg.Host, cfg.Port, cfg.Username, cfg.AuthType, cfg.KeyPath)
 
 	// Reuse the cached lister for this host if we have one.
 	a.mu.Lock()
@@ -219,6 +219,8 @@ func (a *App) ListSSHFiles(sshCfg SSHConfig, path string) ([]ssh.DirEntry, error
 				l, err = ssh.NewLister(cfg)
 			}
 			if err != nil {
+				a.recordConnError(cfg.Host, cfg.Port, err)
+
 				if errors.As(err, &hkErr) {
 					// Stash the connection + the known_hosts line so AckSSHHost can
 					// persist the host; the frontend then re-calls ListSSHFiles.
@@ -231,8 +233,10 @@ func (a *App) ListSSHFiles(sshCfg SSHConfig, path string) ([]ssh.DirEntry, error
 			}
 		}
 
+		a.recordConnSuccess(cfg.Host, cfg.Port)
+
 		lister = l
-		// Replace any stale cached lister for a different host.
+		// Replace the cached lister of another login.
 		a.mu.Lock()
 
 		if a.sshBrowseLister != nil && a.sshBrowseLister != lister {

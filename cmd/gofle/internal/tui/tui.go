@@ -11,6 +11,7 @@ import (
 	"GoFLE/pkg/search"
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -149,6 +150,7 @@ func RunView(parent context.Context, idx *indexer.FileIndexer, se *search.Search
 		ctx:        ctx,
 		cancel:     cancel,
 	}
+	m.status = strings.TrimPrefix(truncatedNote(idx), " · ")
 	m.applyViewModeFromConfig()
 	m.seedAdvancedDefaults() // context/nearby defaults from shared settings.json
 	if cfg != nil {

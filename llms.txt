@@ -30,7 +30,7 @@ Depends on `github.com/wailsapp/wails/v2`, `github.com/spf13/cobra`,
 | `pkg/config` | App settings, recent files, AES-GCM SSH secret encryption, session persistence. Single source of truth for persisted state. |
 | `pkg/indexer` | `FileIndexer`: builds a compact byte-offset index (`offsetTable`, ~2.2 B/line), random line access via `pread`, live tail (`UpdateIndex`), and a zero-copy `ScanLines` hot path for search. |
 | `pkg/search` | `SearchEngine`: parallel regex/substring search over a line range, case-sensitivity, invert-match; caches the compiled regex for the tail poller. |
-| `pkg/ssh` | `Streamer`: streams a remote file over SSH to a local temp file, tails it every 2 s, verifies host keys via OpenSSH `known_hosts`. |
+| `pkg/ssh` | `Streamer`: streams a remote file over SSH to a local temp file, tails it, reconnects after a dropped connection, verifies host keys via OpenSSH `known_hosts`. |
 | `pkg/remote` | Shared transport contract: `Streamer`/`Lister` interfaces + unified `Config`. `pkg/ssh` and `pkg/ftp` implement these; the app and indexer depend only on `remote`. |
 | `pkg/ftp` | `Streamer`/`Lister` over FTP/FTPS (explicit/implicit); pins the server certificate in the `ftp_certs` trust store. |
 | `pkg/logging` | Centralized `slog` setup for both binaries (stderr + `gofle.log` beside the config dir). |
@@ -39,7 +39,8 @@ Depends on `github.com/wailsapp/wails/v2`, `github.com/spf13/cobra`,
 
 - `main.go` — Wails app options, `//go:embed all:frontend/dist`, window lifecycle.
 - `app.go` — `App` struct bound to the frontend; tab lifecycle, 500 ms tail poller,
-  search orchestration, SSH open/accept flow, settings & session persistence.
+  SSH open/accept flow, settings & session persistence.
+- `app_search.go` — search orchestration: `runSearch`, `refreshSearch` (tail), `searchResult`.
 - `cmd/gofle/main.go` — `gofle` CLI entrypoint: wires the cobra command tree
   (`version`, `ssh`, `ftp`, `list`, and the root `gofle [target]` viewer open),
   installs SIGINT-scoped cancellation, and maps failures onto exit codes
@@ -61,6 +62,9 @@ scroll, `/` search, `n`/`p` match nav, `[`/`]` first/last, `r` results-only,
 
 - A tab maps 1:1 to a file (local path or `ssh://host:port/path`); re-opening
   focuses the existing tab.
+- `FileIndexer.UpdateIndex` follows rename rotation: it switches to the file that now
+  has the log's name once that file is not empty, and bumps `Generation()`.
+- Exports go through `indexer.CreateExportFile`, which refuses to overwrite the source log.
 - `frontend/dist` must exist before any `go build`/`go test` (embedded by Go).
 - SSH/FTP secrets are encrypted at rest with AES-256-GCM (`v2:` values); the master
   key lives in the OS credential store (marker `secret.keyring`) or `secret.key` (0600).

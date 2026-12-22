@@ -71,8 +71,9 @@ Click the toggle buttons or use keyboard shortcuts.
 ### 7. Use AND Field (Secondary Filter)
 
 - Enter text in the **AND field** (right field, labeled "AND")
-- Both primary AND secondary must match on the same line
-- Logic: AND (default) or OR (toggle via dropdown)
+- **AND**: both patterns must match on the same line
+- **OR**: at least one of them must match (switch in the dropdown)
+- If only this field is filled in, it is searched on its own
 
 Example:
 ```

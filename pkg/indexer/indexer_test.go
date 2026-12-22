@@ -1051,7 +1051,7 @@ func TestAppendLineOffsetsWithLevelsReusesPooledReader(t *testing.T) {
 	scan := func(r io.Reader) ([]int64, []LevelCount, error) {
 		t := newOffsetTable(0)
 		t.append(0)
-		lc, err := appendLineOffsetsWithLevels(r, &t, []LevelCount{{LineIndex: 0}}, 0, int64(len(content)), "test.log")
+		lc, err := appendLineOffsetsWithLevels(r, &t, []LevelCount{{LineIndex: 0}}, &levelTotals{}, 0, int64(len(content)), "test.log")
 
 		return t.values(), lc, err
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"GoFLE/pkg/indexer"
 	"bufio"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +12,11 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// createExportFile opens path for an export of tab, but never the log itself.
+func createExportFile(path string, tab *TabState) (*os.File, error) {
+	return indexer.CreateExportFile(path, tab.FilePath, tab.Indexer.FilePath())
+}
 
 // SaveSearchResults writes the current search matches (prefixed with their
 // 1-based line numbers) to a user-chosen file. Returns the saved path, or an
@@ -48,11 +54,12 @@ func (a *App) SaveSearchResults(tabID string) (string, error) {
 	// whole write. The indexer has its own locking for the reads.
 	tab.mu.RLock()
 	matched := slices.Clone(tab.MatchedLines)
+	gen := tab.result.gen
 	tab.mu.RUnlock()
 
-	file, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // user-provided export path is intended; 0600 because exports copy log content
+	file, err := createExportFile(savePath, tab)
 	if err != nil {
-		return "", fmt.Errorf("failed to create %s: %w", savePath, err)
+		return "", err
 	}
 
 	defer func() {
@@ -70,6 +77,9 @@ func (a *App) SaveSearchResults(tabID string) (string, error) {
 	total := tab.Indexer.TotalLines()
 
 	skipped, writeErr := writeMatchedRuns(tab.Indexer, matched, total, writer)
+	if writeErr == nil && tab.Indexer.Generation() != gen {
+		writeErr = indexer.ErrIndexRebuilt // the match indices belong to the old file
+	}
 
 	if writeErr != nil {
 		// A line that cannot be read (e.g. raced a rotation) must not vanish
@@ -92,7 +102,7 @@ func (a *App) SaveSearchResults(tabID string) (string, error) {
 }
 
 // writeMatchedRuns streams the (ascending) matched lines to writer in bulk
-// contiguous runs — one ScanLinesRetry pass per run instead of one pread+string
+// contiguous runs — one ScanLines pass per run instead of one pread+string
 // per match — and returns how many matches were skipped (unreadable or raced a
 // rotation) plus the first write error. Line numbers are appended into one
 // reusable buffer instead of fmt.Fprintf per line (H1): Fprintf boxes the line
@@ -120,7 +130,10 @@ func writeMatchedRuns(idx *indexer.FileIndexer, matched []int64, total int64, wr
 
 		start, count := matched[i], int64(runEnd-i)
 
-		serr := idx.ScanLinesRetry(start, count, func(ln int64, line []byte) bool {
+		done := i
+
+		// Not ScanLinesRetry: its restart would write lines twice.
+		serr := idx.ScanLines(start, count, func(ln int64, line []byte) bool {
 			num = strconv.AppendInt(num[:0], ln+1, 10)
 			num = append(num, ']', ' ')
 			num = append(num, line...)
@@ -137,22 +150,28 @@ func writeMatchedRuns(idx *indexer.FileIndexer, matched []int64, total int64, wr
 				return false
 			}
 
+			done++
+
 			return true
 		})
+
+		if errors.Is(serr, indexer.ErrIndexRebuilt) {
+			writeErr = serr
+		}
 
 		if writeErr != nil {
 			break
 		}
 
 		if serr != nil {
-			// Chunk read failed (e.g. raced a rotation): fall back to per-line
-			// reads for exactly this run so skip accounting stays precise.
+			// Chunk read failed: fall back to per-line reads for the rest of
+			// this run so skip accounting stays precise.
 			var (
 				fskip int
 				ferr  error
 			)
 
-			fskip, ferr = writeRunFallback(idx, matched, i, runEnd, writer)
+			fskip, ferr = writeRunFallback(idx, matched, done, runEnd, writer)
 			skipped += fskip
 
 			if ferr != nil {
@@ -231,11 +250,12 @@ func (a *App) SaveFullLogAs(tabID string) (string, error) {
 		return "", err
 	}
 
+	gen := tab.Indexer.Generation()
 	total := tab.Indexer.TotalLines()
 
-	file, err := os.OpenFile(savePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // user-provided export path is intended; 0600 because exports copy log content
+	file, err := createExportFile(savePath, tab)
 	if err != nil {
-		return "", fmt.Errorf("failed to create %s: %w", savePath, err)
+		return "", err
 	}
 
 	defer func() {
@@ -258,7 +278,8 @@ func (a *App) SaveFullLogAs(tabID string) (string, error) {
 
 		var werr error
 
-		err := tab.Indexer.ScanLinesRetry(start, count, func(_ int64, line []byte) bool {
+		// Not ScanLinesRetry: its restart would write lines twice.
+		err := tab.Indexer.ScanLines(start, count, func(_ int64, line []byte) bool {
 			if werr != nil {
 				return false
 			}
@@ -287,9 +308,13 @@ func (a *App) SaveFullLogAs(tabID string) (string, error) {
 		}
 	}
 
+	if exportErr == nil && tab.Indexer.Generation() != gen {
+		exportErr = indexer.ErrIndexRebuilt
+	}
+
 	if exportErr != nil {
 		_ = writer.Flush()
-		return "", exportErr
+		return "", fmt.Errorf("failed to export the log: %w", exportErr)
 	}
 
 	if werr := writer.Flush(); werr != nil {

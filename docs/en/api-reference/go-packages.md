@@ -34,7 +34,10 @@ func (i *FileIndexer) Close() error
 **Behavior**:
 - Builds a compact table of line-start byte offsets (`offsetTable`: blocks of 64 lines, base offset + 2/4/8-byte deltas, ~2.2 bytes per line)
 - Uses `pread` for random access — no full file load
-- `UpdateIndex()` stats file, reads new bytes from last offset
+- `UpdateIndex()` stats file, reads new bytes from last offset. When the path names another non-empty file (rename rotation) or the file shrank, it rebuilds the index and bumps `Generation()`
+- Opens regular files only (`ErrNotRegularFile`)
+- `Truncated()` reports that a compressed log was cut at `MaxDecompressedSize` (10 GB)
+- `CreateExportFile(path, sources...)` refuses to overwrite the log being exported (`ErrExportOverSource`)
 - Thread-safe with `sync.RWMutex`
 
 ---

@@ -49,9 +49,9 @@ Single-table reference of all settings with keys, types, defaults, and config fi
 | Stall Timeout | `stall_timeout` | int | `30` | `10`–`300` (sec) | settings.json | v2.0 | No |
 | Auto-Accept Host Key | `auto_accept_host_key` | bool | `false` | `true`, `false` | settings.json | v2.0 | No |
 | Remember Passwords | `remember_passwords` | bool | `true` | `true`, `false` (deletes stored); also in TUI settings | settings.json | Unreleased | No |
-| Failed Attempt Limit | `conn_max_attempts` | int | `3` | `1`–`10` | settings.json | v2.0 | No |
-| Attempt Window | `conn_window` | int | `10` | `1`–`60` (min) | settings.json | v2.0 | No |
-| Lockout Duration | `conn_lockout` | int | `15` | `1`–`120` (min) | settings.json | v2.0 | No |
+| Failed Attempt Limit | `conn_max_attempts` | int | `20` | `1`–`100` | settings.json | v2.0 | No |
+| Attempt Window | `conn_attempt_window_min` | int | `5` | `1`–`120` (min) | settings.json | v2.0 | No |
+| Lockout Duration | `conn_lockout_min` | int | `1` | `1`–`120` (min) | settings.json | v2.0 | No |
 | **Internal** |
 | Master Key | — | 32 random bytes | generated | — | OS credential store, or `secret.key` | Unreleased | N/A |
 | Window Width | `window_width` | int | `1200` | — | settings.json | v2.0 | No |

@@ -83,6 +83,8 @@ Export matched lines (search results) or the entire log file to disk for sharing
 | Symptom | Cause | Resolution |
 |---------|-------|------------|
 | "Permission denied" | No write access to destination | Choose writable directory (e.g., `~/Documents`) |
+| "cannot export a log over itself" | The destination is the log being viewed, or a link to it | Choose another file |
+| "index rebuilt during scan" | The log was rotated during the export | Export again |
 | Export empty | No matches (results) / file empty (full) | Verify search has results; verify file has content |
 | Export truncated | Disk full | Free disk space |
 | Remote export incomplete | Indexing not finished | Wait for "Indexing..." to complete |

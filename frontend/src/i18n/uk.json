@@ -320,5 +320,6 @@
   "tooltip_settings": "Налаштування",
   "history_delete_item": "Видалити елемент",
   "history_clear_all": "Очистити всю історію",
+  "file_truncated": "{file}: розпаковано лише перші {limit} ГБ. Кінець логу не показано.",
   "btn_cancel": "Скасувати"
 }

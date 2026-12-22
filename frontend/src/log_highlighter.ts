@@ -89,22 +89,55 @@ export class LogHighlighter {
     const cached = this.cacheGet(cacheKey);
     if (cached !== undefined) return cached;
 
-    // Multi-term path: escape once, then apply each term as a replace.
-    let html = this.escapeHtml(text);
-    for (const term of terms) {
-      if (!term.q) continue;
-      try {
-        const re = term.isRegex
-          ? new RegExp(term.q, 'gi')
-          : new RegExp(term.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-        html = html.replace(re, (m) => `<span class="${term.cls}">${m}</span>`);
-      } catch {
-        /* ignore bad regex */
-      }
-    }
+    let html = this.renderTerms(text, terms);
     html += clipped.tail;
     this.cacheSet(cacheKey, html);
     return html;
+  }
+
+  /** Match terms on the raw text: on escaped HTML a term like "amp" or "span"
+   *  would match the markup itself. Where terms overlap, the later one wins. */
+  private static renderTerms(text: string, terms: { q: string; cls: string; isRegex?: boolean }[]): string {
+    let marks: { start: number; end: number; cls: string }[] = [];
+    for (const term of terms) {
+      if (!term.q) continue;
+      let re: RegExp;
+      try {
+        re = new RegExp(term.isRegex ? term.q : term.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      } catch {
+        continue; // invalid user regex
+      }
+      const own: typeof marks = [];
+      for (const m of text.matchAll(re)) {
+        if (m[0]) own.push({ start: m.index!, end: m.index! + m[0].length, cls: term.cls });
+      }
+      if (own.length) marks = this.overlay(marks, own);
+    }
+
+    let html = '';
+    let pos = 0;
+    for (const m of marks) {
+      html += this.escapeHtml(text.slice(pos, m.start));
+      html += `<span class="${m.cls}">${this.escapeHtml(text.slice(m.start, m.end))}</span>`;
+      pos = m.end;
+    }
+    return html + this.escapeHtml(text.slice(pos));
+  }
+
+  /** Put `top` over `base` (both sorted, disjoint) and cut base where covered. */
+  private static overlay<T extends { start: number; end: number }>(base: T[], top: T[]): T[] {
+    const out = [...top];
+    let first = 0;
+    for (const b of base) {
+      while (first < top.length && top[first].end <= b.start) first++;
+      let pos = b.start;
+      for (let i = first; i < top.length && top[i].start < b.end; i++) {
+        if (top[i].start > pos) out.push({ ...b, start: pos, end: top[i].start });
+        pos = Math.max(pos, top[i].end);
+      }
+      if (pos < b.end) out.push({ ...b, start: pos });
+    }
+    return out.sort((x, y) => x.start - y.start);
   }
 
   public static highlightLine(text: string, searchQuery?: string, isRegex?: boolean): string {

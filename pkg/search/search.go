@@ -196,6 +196,12 @@ func (se *SearchEngine) SearchRange(ctx context.Context, opts SearchOptions, sta
 	return se.matchRange(ctx, opts, start, end, nil)
 }
 
+// SearchRangeWithProgress is SearchRange with the progress callback of
+// SearchWithProgress.
+func (se *SearchEngine) SearchRangeWithProgress(ctx context.Context, opts SearchOptions, start, end int64, onProgress func(int64)) ([]int64, error) {
+	return se.matchRange(ctx, opts, start, end, onProgress)
+}
+
 // regexPattern turns a user query into the pattern that is actually compiled:
 // case-insensitive searches get the (?i) prefix. It is also the cache key, so
 // the same text searched with and without the case flag maps to two distinct
@@ -407,6 +413,11 @@ func (se *SearchEngine) matchRangeWithLevels(ctx context.Context, opts SearchOpt
 				localWarnCount := int64(0)
 
 				err := se.indexer.ScanLinesRetry(startIdx, count, func(idx int64, content []byte) bool {
+					if idx == startIdx { // first pass, or a restart after a rebuild
+						localMatches = localMatches[:0]
+						localErrCount, localWarnCount = 0, 0
+					}
+
 					isMatch := false
 					switch {
 					case opts.IsRegex:
@@ -627,6 +638,10 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 				// allocation-free on the (common) non-matching lines — previously
 				// GetLines allocated a string per line (one per search hit too).
 				err := se.indexer.ScanLinesRetry(startIdx, count, func(idx int64, content []byte) bool {
+					if idx == startIdx { // first pass, or a restart after a rebuild
+						localMatches = localMatches[:0]
+					}
+
 					isMatch := false
 					if opts.IsRegex { //nolint:gocritic // distinct boolean flags; a switch is not applicable
 						isMatch = reMatch(content)
@@ -670,8 +685,12 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 		})
 	}
 
-	wg.Wait()
-	close(results)
+	// Close in the background so the loop below sees chunks as they finish and
+	// progress is reported during the scan, not after it.
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
 
 	// Chunks are disjoint, internally ascending, and emitted in increasing
 	// startIdx order, so indexing each result by its chunk ordinal and
