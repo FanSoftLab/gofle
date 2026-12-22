@@ -69,7 +69,7 @@ fi
 
 # Third-party license texts must match the dependencies being shipped.
 if ! scripts/collect-licenses.sh --check; then
-  echo "Run scripts/collect-licenses.sh, commit third_party/licenses, then release again." >&2
+  echo "Run scripts/collect-licenses.sh, commit the result, then release again." >&2
   exit 1
 fi
 
@@ -125,18 +125,9 @@ mkdir -p .goreleaser/staging
 cp dist/gofle-linux-amd64 .goreleaser/staging/gofle-linux-amd64
 cp dist/gofle-windows-amd64.exe .goreleaser/staging/gofle-windows-amd64.exe
 
-# The GUI binaries are released as bare files, so their license texts go out
-# as a separate asset next to them (the CLI archives include them already).
-rm -f .goreleaser/staging/gofle-third-party-licenses.zip
-python3 - <<'PY'
-import os, zipfile
-with zipfile.ZipFile(".goreleaser/staging/gofle-third-party-licenses.zip", "w", zipfile.ZIP_DEFLATED) as z:
-    for f in ("LICENSE.md", "LICENSES.md"):
-        z.write(f)
-    for root, _, files in os.walk("third_party/licenses"):
-        for name in sorted(files):
-            z.write(os.path.join(root, name))
-PY
+# The desktop app shows the license texts in Help; also publish them as a file.
+rm -f .goreleaser/staging/gofle-third-party-licenses.*
+cp frontend/src/assets/third-party-licenses.txt .goreleaser/staging/gofle-third-party-licenses.txt
 
 echo "──────────────────────────────────────────────────"
 echo "GoReleaser  →  package + release ($TAG)"

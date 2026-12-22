@@ -457,4 +457,8 @@ build paths, tests and lint; please also read the
 
 ## License
 
-[MIT](LICENSE.md). Third-party licenses: [LICENSES.md](LICENSES.md).
+GoFLE is released under the [MIT license](LICENSE.md). It includes Go modules under
+MIT, BSD, ISC and Apache-2.0, fonts under OFL-1.1 and icons under MIT and
+CC BY 4.0: see [LICENSES.md](LICENSES.md). The full texts are in the app
+(**Help → Licenses**) and in
+[third-party-licenses.txt](frontend/src/assets/third-party-licenses.txt).

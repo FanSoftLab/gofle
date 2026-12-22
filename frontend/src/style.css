@@ -2826,6 +2826,29 @@ body.theme-light .help-licenses-note a {
     text-decoration: underline;
     color: var(--accent-hover);
 }
+.help-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    color: var(--log-info, #58a6ff);
+    cursor: pointer;
+}
+body.theme-light .help-link {
+    color: #005a9e;
+}
+.help-link:hover {
+    text-decoration: underline;
+}
+.help-license-texts {
+    margin: 12px 0 0 0;
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+}
 .help-lic-spdx {
     color: var(--log-notice, #3fb950);
     font-weight: 600;

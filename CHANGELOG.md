@@ -10,12 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **"Remember passwords" in the TUI settings** (F2 or `,`), the same
   setting as in the desktop app; `n` deletes the stored passwords.
-- **Third-party license texts ship with GoFLE.** `third_party/licenses/` holds
-  the license of every Go module compiled in (collected by
-  `scripts/collect-licenses.sh`), Go's own license, the OFL texts of the bundled
-  fonts and the icon licenses. It is included in the CLI archives and released
-  as `gofle-third-party-licenses.zip` next to the GUI binaries;
-  `scripts/release.sh` stops when it is out of date.
+- **Full license texts in the app.** **Help → Licenses → Full license texts**
+  shows the license of GoFLE and of everything in it: Go, the Go modules and the
+  code of other projects inside them, fonts and icons. The same file is in the
+  CLI archives and is released as `gofle-third-party-licenses.txt`.
+  `scripts/collect-licenses.sh` writes it, and `scripts/release.sh` stops when it
+  is out of date.
 - **CLI companion (`gofle`).** A terminal companion that reuses the Go backend to
   open a log — local, or over `ssh://` / `ftp://` — in an interactive Bubbletea
   viewer. Commands: `gofle [target]`, `gofle version`, `gofle ssh [flags] <host>`,

@@ -679,7 +679,6 @@ export const LICENSE_ENTRIES: LicenseEntry[] = [
   { name: 'Go (standard library, runtime)', url: 'https://go.dev/', license: 'BSD-3-Clause' },
   { name: 'wailsapp/wails/v2', url: 'https://github.com/wailsapp/wails', license: 'MIT' },
   { name: 'wailsapp/go-webview2 (Windows)', url: 'https://github.com/wailsapp/go-webview2', license: 'MIT' },
-  { name: 'gorilla/websocket', url: 'https://github.com/gorilla/websocket', license: 'BSD-2-Clause' },
   { name: 'zalando/go-keyring', url: 'https://github.com/zalando/go-keyring', license: 'MIT' },
   { name: 'godbus/dbus (Linux)', url: 'https://github.com/godbus/dbus', license: 'BSD-2-Clause' },
   { name: 'danieljoos/wincred (Windows)', url: 'https://github.com/danieljoos/wincred', license: 'MIT' },

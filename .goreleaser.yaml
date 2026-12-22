@@ -50,8 +50,8 @@ archives:
       - LICENSES.md
       - README.md
       - CHANGELOG.md
-      # Third-party license texts (MIT/BSD/Apache notices, OFL for fonts).
-      - third_party/licenses/**/*
+      - src: frontend/src/assets/third-party-licenses.txt
+        strip_parent: true
 
 release:
   github:

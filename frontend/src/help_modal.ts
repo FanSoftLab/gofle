@@ -68,6 +68,8 @@ export class HelpModal {
   private activeId = 'overview';
   private query = '';
   private cachedVersion = '2.0.0';
+  /** Full license texts, loaded on first use. */
+  private licenseTexts = '';
 
   constructor() {
     this.modal = document.getElementById('help-modal')!;
@@ -84,6 +86,10 @@ export class HelpModal {
     // the backend bindings. Open them in the system browser; anything that is
     // not https is ignored.
     this.panelsEl.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-license-texts]')) {
+        void this.showLicenseTexts();
+        return;
+      }
       const a = (e.target as HTMLElement | null)?.closest('a[href]');
       if (!a) return;
       e.preventDefault();
@@ -172,11 +178,32 @@ export class HelpModal {
           <div class="help-about-meta">
             <h4 class="help-section-title help-about-name">${highlightQuery(name, q)}</h4>
             <p class="help-about-line"><span class="help-about-label">${escapeHtml(verLabel)}:</span> <span class="help-about-value">${highlightQuery(this.cachedVersion, q)}</span></p>
-            <p class="help-about-line"><span class="help-about-label">${escapeHtml(licLabel)}:</span> <span class="help-about-value">${highlightQuery('MIT', q)}</span></p>
+            <p class="help-about-line"><span class="help-about-label">${escapeHtml(licLabel)}:</span> <span class="help-about-value">${highlightQuery('MIT, © 2026 GoFLE contributors', q)}</span></p>
           </div>
         </div>
         <p class="help-about-desc">${highlightQuery(short, q)}</p>
       </div>`;
+  }
+
+  private async showLicenseTexts() {
+    if (!this.licenseTexts) {
+      this.licenseTexts = (await import('./assets/third-party-licenses.txt?raw')).default;
+    }
+    if (this.activeId !== 'licenses') return; // another tab was opened meanwhile
+    const uk = this.lang() === 'uk';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'help-link';
+    back.textContent = uk ? '← До списку' : '← Back to the list';
+    back.addEventListener('click', () => this.render());
+    const pre = document.createElement('pre');
+    pre.className = 'help-license-texts';
+    pre.textContent = this.licenseTexts;
+    const panel = document.createElement('div');
+    panel.className = 'help-panel active';
+    panel.append(back, pre);
+    this.panelsEl.replaceChildren(panel);
+    this.panelsEl.scrollTop = 0;
   }
 
   private renderLicenses(lang: HelpLang, q: string): string {
@@ -190,11 +217,12 @@ export class HelpModal {
       );
     });
     const [noteBefore, noteAfter] = lang === 'uk'
-      ? ['Сторонні компоненти, що входять у GoFLE. Повний перелік, разом із транзитивними залежностями Go, — у файлі ', ' у репозиторії проєкту; тексти ліцензій — у теці third_party/licenses в архівах релізу.']
-      : ['Third-party components included in GoFLE. The full list, with the transitive Go dependencies, is in ', ' in the project repository; the license texts are in third_party/licenses in the release archives.'];
+      ? ['Сторонні компоненти, що входять у GoFLE. Повний перелік, разом із транзитивними залежностями Go, — у файлі ', ' у репозиторії проєкту.']
+      : ['Third-party components included in GoFLE. The full list, with the transitive Go dependencies, is in ', ' in the project repository.'];
     const noteHtml = highlightQuery(noteBefore, q)
       + `<a href="${escapeHtml(LICENSES_URL)}" target="_blank" rel="noopener noreferrer">${highlightQuery('LICENSES.md', q)}</a>`
-      + highlightQuery(noteAfter, q);
+      + highlightQuery(noteAfter, q)
+      + ` <button type="button" class="help-link" data-license-texts>${lang === 'uk' ? 'Повні тексти ліцензій' : 'Full license texts'}</button>`;
     const colName = lang === 'uk' ? 'Назва' : 'Name';
     const colLink = lang === 'uk' ? 'Посилання' : 'Link';
     const colLic = lang === 'uk' ? 'Ліцензія' : 'License';

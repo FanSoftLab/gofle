@@ -54,12 +54,12 @@ Document the release process for GoFLE maintainers.
 ./build.sh -os linux -arch all -target all -v $VERSION
 # 3. Build Windows artifacts
 ./build.sh -os windows -arch all -target all -v $VERSION
-# 4. Check third-party license texts (fails if third_party/licenses/go is stale)
+# 4. Check third-party license texts (fails if third-party-licenses.txt is stale)
 scripts/collect-licenses.sh --check
 # 5. Create git tag
 git tag -a $VERSION -m "$VERSION"
 git push origin $VERSION
-# 6. Stage GUI binaries + gofle-third-party-licenses.zip, run GoReleaser
+# 6. Stage GUI binaries + gofle-third-party-licenses.txt, run GoReleaser
 export GITHUB_TOKEN=...  # or gh auth token
 export GORELEASER_CURRENT_TAG=$VERSION
 goreleaser release --clean

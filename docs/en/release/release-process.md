@@ -170,7 +170,7 @@ Accessible via:
 |----------|-------------|
 | `gofle-linux-amd64` | Linux GUI (amd64), bare binary |
 | `gofle-windows-amd64.exe` | Windows GUI (amd64), bare binary |
-| `gofle-third-party-licenses.zip` | `LICENSE.md`, `LICENSES.md` and `third_party/licenses/` for the GUI binaries |
+| `gofle-third-party-licenses.txt` | Full license texts of GoFLE and everything in it |
 | `gofle_<version>_Linux_x86_64.tar.gz` | Linux CLI (amd64) |
 | `gofle_<version>_Linux_arm64.tar.gz` | Linux CLI (arm64) |
 | `gofle_<version>_Windows_x86_64.zip` | Windows CLI (amd64) |
@@ -178,7 +178,7 @@ Accessible via:
 | `checksums.txt` | SHA256 checksums |
 
 Every CLI archive contains `LICENSE.md`, `LICENSES.md`, `README.md`,
-`CHANGELOG.md` and `third_party/licenses/`.
+`CHANGELOG.md` and `third-party-licenses.txt`.
 
 ---
 
