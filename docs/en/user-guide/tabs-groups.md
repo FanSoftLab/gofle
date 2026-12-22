@@ -21,7 +21,7 @@ Organize multiple open log files using tabs and tab groups for visual separation
 | Action | Method |
 |--------|--------|
 | **Open new tab** | `Ctrl+O` (Open), drag-drop, CLI args, Recent |
-| **Switch tab** | Click tab, `Ctrl+Tab` (next), `Ctrl+Shift+Tab` (prev), `1`–`9` (tab 1–9) |
+| **Switch tab** | Click tab, `Ctrl+Tab` (next), `Ctrl+Shift+Tab` (prev), `Alt+1`–`Alt+9` (tab or group 1–9) |
 | **Close tab** | Middle-click tab, `Ctrl+W`, right-click → Close Tab |
 | **Reorder tabs** | Drag tab horizontally |
 | **Reopen closed tab** | `Ctrl+Shift+T` (if implemented) or right-click tab bar → Reopen Closed |
@@ -81,7 +81,7 @@ Enable in **Settings → Session → Remember open tabs**:
 | `Ctrl+W` | Close current tab |
 | `Ctrl+Tab` | Next tab |
 | `Ctrl+Shift+Tab` | Previous tab |
-| `1`–`9` | Jump to tab 1–9 |
+| `Alt+1`–`Alt+9` | Jump to tab or group 1–9 |
 | `Ctrl+Shift+T` | Reopen last closed tab (if available) |
 
 ## Expected Result

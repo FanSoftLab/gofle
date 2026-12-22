@@ -482,7 +482,7 @@ export class TabManager {
         for (const id of ids) {
             const tab = this.ctx.tabs.get(id);
             if (!tab) continue;
-            if (!this.suppressReopen && !tab.isSSH && this.reopenStack[this.reopenStack.length - 1] !== tab.filePath) {
+            if (!tab.isSSH && this.reopenStack[this.reopenStack.length - 1] !== tab.filePath) {
                 this.reopenStack.push(tab.filePath);
                 if (this.reopenStack.length > 12) this.reopenStack.shift();
             }
@@ -517,7 +517,6 @@ export class TabManager {
 
     // Recently closed LOCAL tabs (most recent last) for Ctrl+Shift+T.
     private reopenStack: string[] = [];
-    private suppressReopen = false;
 
     /** Reopens the most recently closed local tab, if any. */
     public reopenClosed = async () => {
@@ -537,7 +536,6 @@ export class TabManager {
     public closeAllTabs = async () => {
         const ids = this.orderedTabIds();
         if (ids.length === 0) return;
-        this.suppressReopen = true;
         if (!(await showConfirm(t('confirm_close_all'), { ok: t('btn_ok') || 'OK', cancel: t('btn_cancel') || 'Cancel' }))) return;
 
         const api = this.ctx.getApi();

@@ -15,6 +15,7 @@ import { ContextMenu } from './context_menu';
 import { AdvancedSearchBar, migrateLegacyPresets } from './search_advanced';
 import { HelpModal } from './help_modal';
 import { initModalKeys, topModal } from './modal_keys';
+import { shortcutKey } from './shortcut_key';
 
 type FileStatsResponse = any;
 
@@ -1416,18 +1417,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         syncSearchClearBtn();
     });
 
+    const saveFullLog = async () => {
+        const api = getApi();
+        if (!api || !ctx.activeTabId) return;
+        try {
+            const path = await api.SaveFullLogAs(ctx.activeTabId);
+            if (path) showToast(t('msg_full_log_saved', { path }), 'info'); // empty: cancelled
+        } catch (err) {
+            showToast(String((err as any)?.message ?? err), 'error');
+        }
+    };
+
     // --- Global shortcuts ---
     // Order: modifiers first (work even inside inputs), then Esc, then plain
     // keys that must not fire while typing in a text field.
     window.addEventListener('keydown', (e) => {
         const helpEl = document.getElementById('help-overlay');
+        const key = shortcutKey(e);
 
         // Shortcuts act on the main window, so they are off under a dialog.
         // Ctrl+R stays blocked: the webview would reload the page.
         const modal = topModal();
         if (modal) {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') e.preventDefault();
-            if (e.key === '?' && modal === helpEl) helpEl.classList.add('hidden');
+            if ((e.ctrlKey || e.metaKey) && key === 'r') e.preventDefault();
+            if (key === '?' && modal === helpEl) helpEl.classList.add('hidden');
             return;
         }
 
@@ -1437,7 +1450,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // swallow the shortcut.
         // Ctrl/Cmd+C: prefer native character/multi-line selection; if none,
         // fall back to copying the whole line-range selection.
-        if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyC' || e.key.toLowerCase() === 'c')) {
+        if ((e.ctrlKey || e.metaKey) && key === 'c') {
             const tag = (e.target as HTMLElement | null)?.tagName;
             if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
                 const scroller =
@@ -1479,33 +1492,38 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             }
         }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        if ((e.ctrlKey || e.metaKey) && key === 'o') {
             e.preventDefault();
             ctx.btnOpen.click();
             return;
         }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
+        if ((e.ctrlKey || e.metaKey) && key === 'r') {
             e.preventDefault();
             ctx.btnRecent.click();
             return;
         }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        if ((e.ctrlKey || e.metaKey) && key === 'g') {
             e.preventDefault();
             modalController.openGotoModal();
             return;
         }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if ((e.ctrlKey || e.metaKey) && key === 's') {
             e.preventDefault();
-            saveSearchResults();
+            if (e.shiftKey) void saveFullLog();
+            else saveSearchResults();
             return;
         }
-        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
+        if ((e.ctrlKey || e.metaKey) && key === ',') {
+            e.preventDefault();
+            ctx.btnSettingsHeader.click();
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 't') {
             e.preventDefault();
             tabManager.reopenClosed();
             return;
         }
-        // By key position: with a Cyrillic layout e.key is not "w".
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyW') {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === 'w') {
             e.preventDefault();
             if (!e.repeat && ctx.activeTabId) void tabManager.closeTab(ctx.activeTabId);
             return;
@@ -1541,18 +1559,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Search option toggles (tooltips promise Alt+C/R/I).
         if (e.altKey && !e.ctrlKey && !e.metaKey) {
-            const k = e.key.toLowerCase();
-            if (k === 'c') {
+            if (key === 'c') {
                 e.preventDefault();
                 ctx.btnOptCase.click();
                 return;
             }
-            if (k === 'r') {
+            if (key === 'r') {
                 e.preventDefault();
                 ctx.btnOptRegex.click();
                 return;
             }
-            if (k === 'i') {
+            if (key === 'i') {
                 e.preventDefault();
                 ctx.btnOptInvert.click();
                 return;
@@ -1597,15 +1614,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Plain keys that must not steal keystrokes from inputs.
         if (inTextField(e)) return;
+        // Ctrl+F is not F. AltGr (reported as Ctrl+Alt on Windows) types [ ] \
+        // on some layouts and stays allowed.
+        if (e.metaKey || e.ctrlKey !== e.altKey) return;
 
-        if (e.key === '/') {
+        if (key === '/') {
             e.preventDefault();
             ctx.searchInput.focus();
             ctx.searchInput.select();
             return;
         }
         // Backslash focuses the secondary AND-filter (same as CLI `\`).
-        if (e.key === '\\') {
+        if (key === '\\') {
             e.preventDefault();
             const sec = document.getElementById('secondary-search-input') as HTMLInputElement | null;
             if (sec) {
@@ -1614,21 +1634,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             return;
         }
-        if (e.key === 'n') { ctx.btnNavNext.click(); }
-        else if (e.key === 'p') { ctx.btnNavPrev.click(); }
-        else if (e.key === '[') { ctx.btnNavFirst.click(); }
-        else if (e.key === ']') { ctx.btnNavLast.click(); }
-        else if (e.key === 'f') { ctx.btnFollow.click(); }
-        else if (e.key === 'r') { toggleResultsOnly(); }
-        else if (e.key === '?') { helpEl?.classList.toggle('hidden'); }
-        else if (e.key === 'e' && ctx.activeTabId) {
+        if (key === 'n') { ctx.btnNavNext.click(); }
+        else if (key === 'p') { ctx.btnNavPrev.click(); }
+        else if (key === '[') { ctx.btnNavFirst.click(); }
+        else if (key === ']') { ctx.btnNavLast.click(); }
+        else if (key === 'f') { ctx.btnFollow.click(); }
+        else if (key === 'r') { toggleResultsOnly(); }
+        else if (key === '?') { helpEl?.classList.toggle('hidden'); }
+        else if (key === 'e' && ctx.activeTabId) {
             const tab = ctx.tabs.get(ctx.activeTabId)!;
             if (tab.matchedLines > 0) {
                 ctx.saveSearchResults();
             } else {
-                getApi()?.SaveFullLogAs(ctx.activeTabId)
-                    .then((p: string) => showToast(t('msg_full_log_saved', { path: p }), 'info'))
-                    .catch((er: unknown) => showToast(String(er), 'error'));
+                void saveFullLog();
             }
         }
     });

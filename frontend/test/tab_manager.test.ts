@@ -581,6 +581,18 @@ describe('TabManager', () => {
   });
 
   describe('closeAllTabs', () => {
+    it('keeps reopening closed tabs after a cancelled "close all"', async () => {
+      const api = { CloseTab: vi.fn(async () => true), OpenFile: vi.fn(async () => null), SetActiveTab: vi.fn() };
+      ctx.getApi = () => api as any;
+      for (const id of ['t1', 't2']) ctx.tabs.set(id, createTab(id));
+      ctx.strip = [{ type: 'tab', id: 't1' }, { type: 'tab', id: 't2' }];
+      vi.mocked(showConfirm).mockResolvedValueOnce(false);
+      await tm.closeAllTabs();
+      await tm.closeTab('t1');
+      await tm.reopenClosed();
+      expect(api.OpenFile).toHaveBeenCalledWith('/path/t1');
+    });
+
     it('clears all tabs, groups, strip, and active tab', async () => {
       const t1 = createTab('t1');
       ctx.tabs.set('t1', t1);

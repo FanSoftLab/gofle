@@ -10,6 +10,8 @@ Complete reference of all keyboard shortcuts for efficient GoFLE usage.
 
 ## GUI Shortcuts
 
+Letter shortcuts work with any keyboard layout, Cyrillic included.
+
 ### File & Navigation
 
 | Shortcut | Action | Context |
@@ -20,7 +22,7 @@ Complete reference of all keyboard shortcuts for efficient GoFLE usage.
 | `Ctrl+W` | Close current tab | Global |
 | `Ctrl+Tab` | Next tab | Global |
 | `Ctrl+Shift+Tab` | Previous tab | Global |
-| `1`–`9` | Jump to tab 1–9 | Global |
+| `Alt+1`–`Alt+9` | Jump to tab or group 1–9 | Global |
 | `Ctrl+Shift+T` | Reopen closed tab | Global |
 
 ### Search
@@ -45,7 +47,6 @@ Complete reference of all keyboard shortcuts for efficient GoFLE usage.
 |----------|--------|---------|
 | `F` | Toggle Follow (Tail) | Global |
 | `r` | Toggle Results Only view | Global |
-| `s` / `m` | Split view / cycle view mode | Global |
 
 ### Help & Settings
 
@@ -59,8 +60,8 @@ Complete reference of all keyboard shortcuts for efficient GoFLE usage.
 
 | Shortcut | Action | Context |
 |----------|--------|---------|
-| `Ctrl+S` | Save Search Results | Results pane focused |
-| `Ctrl+Shift+S` | Save Full Log | Log pane focused |
+| `Ctrl+S` | Save search results | Global |
+| `Ctrl+Shift+S` | Save the whole log | Global |
 
 ### Dialogs & Forms
 
