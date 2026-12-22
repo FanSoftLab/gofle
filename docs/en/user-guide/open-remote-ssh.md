@@ -56,7 +56,7 @@ Click **Connect**.
 ### 5. Use Like Local File
 
 - Search, follow, export work identically
-- Follow polls remote every 2 seconds for new lines
+- Follow streams new lines as they are written
 - Tab shows SSH badge in Recent list
 
 ## Command Line Alternative

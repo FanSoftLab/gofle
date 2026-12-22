@@ -116,7 +116,7 @@ Primary query ──► parallel index scan ──► Secondary AND (same line)
 | **Range** | Whole file, from/to cursor, or line numbers | Uses `SearchRange`, scans less |
 | **Context** | ±K lines around each visible match | Rendered in-row; list length unchanged |
 | **Top** | Count duplicate match texts | Batches of 200; scans at most 20 000 matches |
-| **Presets** | Named snapshots of advanced filters | Stored in the shared `search_presets.json` |
+| **Presets** | Named snapshots of advanced filters | The desktop app and the CLI keep separate lists |
 
 Defaults (context lines, nearby mode and window, exclude-as-regex, timestamp
 requirement, Top limit, highlight toggles) are in **Settings → Search**. Empty
@@ -134,7 +134,7 @@ opens in the GUI (**Open via SSH** also accepts `ftp://`) and in the CLI.
 | | SSH (`ssh://`) | FTP / FTPS (`ftp://`) |
 | --- | --- | --- |
 | Auth | Password or private key (+ passphrase) | Password |
-| Tail interval | 2 s (`tail -c +N`) | 30 s |
+| Tail interval | Streamed (`tail -c +N -f`) | 30 s |
 | Trust store | `known_hosts` (OpenSSH format) | `ftp_certs` (`host:port <sha256>`) |
 | TLS | n/a | `none`, `explicit` (`AUTH TLS`), `implicit` |
 
@@ -256,7 +256,7 @@ Root targets (`gofle_cli <file>`, `gofle_cli ssh://…`) always open the viewer.
 | `settings.json` | Theme, language, view and search defaults, window geometry |
 | `recent.json` | Recent local / SSH / FTP files (credentials encrypted) |
 | `saved_session.json` | Open tabs and groups, when "save tabs on exit" is on |
-| `search_presets.json` | Advanced-search presets (GUI and CLI) |
+| `search_presets.json` | Advanced-search presets of the CLI |
 | `known_hosts`, `ftp_certs` | Trusted SSH host keys and FTPS certificates |
 | `gofle.log` | Application log |
 

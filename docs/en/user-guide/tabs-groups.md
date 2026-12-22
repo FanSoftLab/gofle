@@ -69,7 +69,7 @@ Right-click a tab to access:
 
 Enable in **Settings → Session → Remember open tabs**:
 
-- On exit: open tabs (local + remote) saved to `saved_tabs.json`
+- On exit: open tabs (local + remote) saved to `saved_session.json`
 - On next launch: all tabs restored automatically
 - Remote tabs reconnect (SSH/FTP) — may prompt for password if not saved
 

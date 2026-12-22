@@ -2,11 +2,12 @@
 
 > **Content type**: Reference — structure and contents of GoFLE configuration files.
 > **Audience**: Advanced users, administrators
-> **Verified**: 2026-10-29 — matches `pkg/config/config.go`
+> **Verified**: 2026-12-22 — matches `pkg/config`
 
 ## Purpose
 
-Document the JSON configuration files used by GoFLE for persistence.
+Describe the files in which GoFLE keeps its settings and state. The desktop app and the
+CLI use the same files. Close both before you edit a file by hand.
 
 ## Config Directory
 
@@ -20,260 +21,169 @@ Document the JSON configuration files used by GoFLE for persistence.
 
 | File | Purpose | Encrypted Fields |
 |------|---------|------------------|
-| `settings.json` | UI settings, theme, language, window geometry | None |
+| `settings.json` | Settings and window size | None |
+| `recent.json` | Recent local, SSH and FTP logs | Username, password, key passphrase |
+| `saved_session.json` | Open tabs and groups, when "Remember open tabs" is on | Username, password, key passphrase |
+| `history.json` | Search field history | None |
+| `search_presets.json` | Filter presets of the CLI | None |
+| `known_hosts` | Trusted SSH host keys, OpenSSH format | None |
+| `ftp_certs` | Trusted FTPS certificates, `host:port <sha256>` per line | None |
 | `secret.key` | Master key for stored credentials, when no OS credential store is available | Is the key (0600) |
 | `secret.keyring` | Marker: the master key is in the OS credential store. Do not delete while passwords are stored | None |
-| `recent.json` | Recent files list (local, SSH, FTP) | SSH passwords, FTP passwords |
-| `saved_tabs.json` | Session snapshot (when enabled) | SSH passwords, FTP passwords |
-| `search_presets.json` | Named advanced filter presets | None |
+| `gofle.log` | Application log | None |
+
+If a JSON file is damaged, GoFLE uses the defaults and writes a warning to `gofle.log`.
+An old `saved_tabs.json` is converted to `saved_session.json` on start.
 
 ---
 
 ## settings.json
 
+A flat JSON object. All keys, defaults and limits are in
+[Settings Reference](settings-reference.md). A short example:
+
 ```json
 {
   "theme": "system",
-  "language": "system",
+  "language": "en",
   "save_tabs_exit": true,
-  "search_pane_height": 250,
-  "window_width": 1200,
-  "window_height": 800,
-  "window_maximized": true,
-  "font_family": "JetBrains Mono",
-  "font_size": 13,
-  "line_density": "normal",
-  "word_wrap": true,
-  "show_line_numbers": true,
-  "view_mode": "split",
-  "default_follow": true,
-  "default_search_case": false,
-  "default_search_regex": false,
-  "default_search_invert": false,
-  "search_orientation": "horizontal",
-  "search_side": "bottom",
-  "startup_behavior": "session",
-  "confirm_close_remote_tab": true,
-  "max_recent": 50,
-  "max_history": 50,
-  "ssh_timeout": 15,
-  "stall_timeout": 30,
-  "auto_accept_host_key": false,
-  "conn_max_attempts": 20,
-  "conn_attempt_window_min": 5,
-  "conn_lockout_min": 1,
-  "secret_key": "base64-encoded-32-byte-key"
+  "log_font_size": 13,
+  "word_wrap": false,
+  "max_recent_files": 20,
+  "ssh_connect_timeout_sec": 10,
+  "remember_passwords": true
 }
 ```
-
-### Field Details
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `theme` | string | `dark`, `light`, `dracula`, `system` |
-| `language` | string | `uk`, `en`, `system` |
-| `save_tabs_exit` | bool | Enable session restore |
-| `search_pane_height` | int | Results pane height in pixels |
-| `window_width/height` | int | Window geometry (pixels) |
-| `window_maximized` | bool | Start maximized |
-| `font_family` | string | Log font name |
-| `font_size` | int | Font size in pixels |
-| `line_density` | string | `compact`, `normal`, `comfortable` |
-| `word_wrap` | bool | Enable line wrapping |
-| `show_line_numbers` | bool | Show line number column |
-| `view_mode` | string | `split`, `results`, `normal` |
-| `default_follow` | bool | Follow on file open |
-| `default_search_case` | bool | Match case default |
-| `default_search_regex` | bool | Regex default |
-| `default_search_invert` | bool | Invert match default |
-| `search_orientation` | string | `horizontal`, `vertical` |
-| `search_side` | string | `bottom`, `top`, `left`, `right` |
-| `startup_behavior` | string | `session`, `empty`, `open` |
-| `confirm_close_remote_tab` | bool | Prompt before closing remote tab |
-| `cli_mouse` | bool | CLI viewer mouse capture (key `M` toggles; default `true`) |
-| `max_recent` | int | Recent list capacity |
-| `max_history` | int | Search history capacity |
-| `ssh_timeout` | int | Connection timeout (seconds) |
-| `stall_timeout` | int | Download silence timeout (seconds) |
-| `auto_accept_host_key` | bool | Auto-trust unknown keys (dangerous) |
-| `remember_passwords` | bool | Store passwords/key passphrases (default `true`; `false` deletes stored ones) |
-| `conn_max_attempts` | int | Failed attempt limit per host |
-| `conn_attempt_window_min` | int | Attempt counting window (minutes) |
-| `conn_lockout_min` | int | Lockout duration (minutes) |
 
 ---
 
 ## recent.json
 
+An array, newest first:
+
 ```json
-{
-  "local": [
-    "/var/log/syslog",
-    "/home/user/app.log"
-  ],
-  "ssh": [
-    {
-      "scheme": "ssh",
+[
+  {
+    "path": "/var/log/syslog",
+    "file_size": 482133,
+    "last_opened": "2026-12-22 10:00:00",
+    "is_ssh": false
+  },
+  {
+    "path": "ssh://10.0.0.5:22/var/log/nginx/access.log",
+    "file_size": 1048576,
+    "last_opened": "2026-12-22 09:30:00",
+    "is_ssh": true,
+    "ssh": {
       "host": "10.0.0.5",
       "port": 22,
-      "username": "deploy",
+      "username": "v2:...",
+      "remote_file_path": "/var/log/nginx/access.log",
       "auth_type": "key",
       "key_path": "/home/user/.ssh/id_ed25519",
-      "key_passphrase": "encrypted-base64",
-      "remote_file_path": "/var/log/nginx/access.log",
-      "canonical_key": "ssh://10.0.0.5:22/var/log/nginx/access.log",
-      "last_opened": "2026-10-29T10:00:00Z"
+      "key_passphrase": "v2:..."
     }
-  ],
-  "ftp": [
-    {
-      "scheme": "ftp",
-      "host": "ftp.example.com",
-      "port": 21,
-      "username": "user",
-      "password": "encrypted-base64",
-      "tls_mode": "explicit",
-      "remote_file_path": "/logs/app.log",
-      "canonical_key": "ftp://ftp.example.com:21/logs/app.log",
-      "last_opened": "2026-10-29T10:00:00Z"
-    }
-  ]
-}
+  }
+]
 ```
 
-### Field Details
-
-**Local entries**: Simple string array of file paths.
-
-**SSH entries**:
 | Field | Type | Description |
 |-------|------|-------------|
-| `scheme` | string | Always `"ssh"` |
-| `host` | string | Hostname or IP |
-| `port` | int | SSH port |
-| `username` | string | Remote username |
-| `auth_type` | string | `"password"` or `"key"` |
-| `key_path` | string | Private key path (if key auth) |
-| `key_passphrase` | string | **Encrypted** passphrase (if key encrypted) |
-| `remote_file_path` | string | Absolute path on server |
-| `canonical_key` | string | Dedup key: `scheme://host:port/path` |
-| `last_opened` | string | ISO 8601 timestamp |
+| `path` | string | Local path, or the URL of a remote log |
+| `file_size` | int | Size in bytes when it was opened |
+| `last_opened` | string | Local time, `YYYY-MM-DD HH:MM:SS` |
+| `is_ssh` | bool | `true` for every remote log, FTP included |
+| `ssh` | object | Connection, remote logs only |
 
-**FTP entries**:
+### Connection Object
+
 | Field | Type | Description |
 |-------|------|-------------|
-| `scheme` | string | Always `"ftp"` |
-| `host` | string | Hostname or IP |
-| `port` | int | FTP port |
-| `username` | string | FTP username |
-| `password` | string | **Encrypted** password |
-| `tls_mode` | string | `none`, `explicit`, `implicit` |
-| `remote_file_path` | string | Absolute path on server |
-| `canonical_key` | string | Dedup key: `scheme://host:port/path` |
-| `last_opened` | string | ISO 8601 timestamp |
-
-**Encryption**: Usernames, passwords and passphrases are encrypted (see [Encryption Details](#encryption-details)). Never stored in plaintext.
+| `host`, `port` | string, int | Server address |
+| `username` | string | **Encrypted** |
+| `remote_file_path` | string | Path on the server |
+| `auth_type` | string | `password` or `key` |
+| `password` | string | **Encrypted** |
+| `key_path` | string | Path to the private key |
+| `key_passphrase` | string | **Encrypted** |
+| `protocol` | string | `ssh` or `ftp`. Missing means `ssh` |
+| `tls_mode` | string | FTP only: `explicit`, `implicit` or `none`. Missing means `explicit` |
 
 ---
 
-## saved_tabs.json
+## saved_session.json
 
 ```json
 {
-  "tabs": [
-    {
-      "type": "local",
-      "path": "/var/log/syslog",
-      "name": "syslog",
-      "group": "System",
-      "scroll_position": 1250,
-      "search_query": "ERROR",
-      "follow": true
-    },
-    {
-      "type": "ssh",
-      "host": "10.0.0.5",
-      "port": 22,
-      "username": "deploy",
-      "auth_type": "key",
-      "key_path": "/home/user/.ssh/id_ed25519",
-      "key_passphrase": "encrypted-base64",
-      "remote_file_path": "/var/log/app.log",
-      "name": "app-prod",
-      "group": "Production",
-      "scroll_position": 0,
-      "search_query": "",
-      "follow": true
-    }
+  "active_tab_id": "tab_1",
+  "top_level": [
+    { "type": "group", "id": "group_1" },
+    { "type": "tab", "id": "tab_2" }
   ],
-  "active_tab_index": 0,
+  "tabs": [
+    { "id": "tab_1", "title": "syslog", "path": "/var/log/syslog", "is_ssh": false, "group_id": "group_1" },
+    { "id": "tab_2", "title": "app.log", "path": "/home/user/app.log", "is_ssh": false }
+  ],
   "groups": [
-    {"name": "System", "color": "#3b82f6"},
-    {"name": "Production", "color": "#ef4444"}
+    { "id": "group_1", "title": "System", "color": "#3b82f6", "collapsed": false, "member_ids": ["tab_1"] }
   ]
 }
 ```
 
-### Field Details
+| Field | Description |
+|-------|-------------|
+| `active_tab_id` | Tab that is shown after the restore |
+| `top_level` | Order of the tab bar. A group takes one place |
+| `tabs` | Open tabs. A remote tab also has `ssh`, the [connection object](#connection-object) |
+| `groups` | Tab groups. `member_ids` is the order of tabs in the group |
 
-**Common tab fields**:
-| Field | Type | Description |
-|-------|------|-------------|
-| `type` | string | `local`, `ssh`, `ftp` |
-| `name` | string | Custom tab name |
-| `group` | string | Group name (empty = no group) |
-| `scroll_position` | int | Line number at top of view |
-| `search_query` | string | Active primary search |
-| `follow` | bool | Follow state |
+Scroll position and search text are not saved.
 
-**SSH tab fields**: Same as `recent.json` SSH entry + common fields.
+---
 
-**FTP tab fields**: Same as `recent.json` FTP entry + common fields.
+## history.json
+
+Entries by input field, newest first:
+
+```json
+{ "search": ["ERROR|WARN", "timeout"] }
+```
 
 ---
 
 ## search_presets.json
 
+Presets saved in the CLI viewer or imported with `gofle presets import`. The desktop app
+keeps its own presets in the storage of its window, not in this file.
+
 ```json
 [
   {
-    "name": "Production Errors",
-    "nearby": {"pattern": "UserService", "mode": "before", "window": 15},
+    "name": "Production errors",
+    "query": "timeout",
     "levels": ["ERROR"],
-    "time": {"from": "2026-10-01", "to": "2026-10-07", "require_timestamp": false},
-    "exclude": {"patterns": ["healthcheck"], "as_regex": false},
-    "range": {"mode": "cursor_down"}
-  },
-  {
-    "name": "Debug Trace",
-    "nearby": {"pattern": "", "mode": "either", "window": 10},
-    "levels": ["DEBUG", "TRACE"],
-    "time": {"from": "", "to": "", "require_timestamp": false},
-    "exclude": {"patterns": [], "as_regex": false},
-    "range": {"mode": "all"}
+    "exclude_patterns": ["healthcheck"],
+    "nearby_query": "UserService",
+    "nearby_mode": "before",
+    "nearby_window": 15
   }
 ]
 ```
 
-### Field Details
-
 | Field | Type | Description |
 |-------|------|-------------|
-| `name` | string | Preset display name |
-| `nearby` | object | Nearby filter config |
-| `nearby.pattern` | string | Pattern to find near matches |
-| `nearby.mode` | string | `before`, `after`, `either` |
-| `nearby.window` | int | Lines window (1–200) |
-| `levels` | array | Level strings: `ERROR`, `WARN`, `INFO`, `DEBUG`, `OTHER` |
-| `time` | object | Time filter config |
-| `time.from` | string | Start date `YYYY-MM-DD` (empty = no limit) |
-| `time.to` | string | End date `YYYY-MM-DD` (empty = no limit) |
-| `time.require_timestamp` | bool | Drop lines without parseable timestamp |
-| `exclude` | object | Exclude filter config |
-| `exclude.patterns` | array | Pattern strings (one per array element) |
-| `exclude.as_regex` | bool | Treat patterns as regex |
-| `range` | object | Range filter config |
-| `range.mode` | string | `all`, `cursor_down`, `cursor_up`, `lines`, `last_n` |
+| `name` | string | Preset name. Case does not matter |
+| `query`, `secondary_query` | string | Search patterns |
+| `is_regex`, `case_sensitive`, `invert_match` | bool | Search options |
+| `exclude_patterns`, `exclude_is_regex` | string[], bool | Exclude filter |
+| `nearby_query`, `nearby_mode`, `nearby_window` | string, string, int | Nearby filter: `before`, `after` or `either`; up to 200 lines |
+| `levels` | string[] | `ERROR`, `WARN`, `INFO`, `DEBUG`, `OTHER` |
+| `time_from`, `time_to` | string | RFC 3339 or `YYYY-MM-DD HH:MM:SS` |
+| `time_require_stamp` | bool | Drop lines without a recognized timestamp |
+| `line_start`, `line_end` | int | Line range, 0-based; `line_end` is not included |
+| `ctx_before`, `ctx_after` | int | Context lines |
+
+All fields except `name` are optional.
 
 ---
 

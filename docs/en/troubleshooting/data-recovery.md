@@ -32,7 +32,7 @@ Recover from lost session, corrupted config files, lost SSH/FTP credentials, and
 ### Conditions
 
 - "Remember open tabs" disabled
-- `saved_tabs.json` missing/corrupted
+- `saved_session.json` missing/corrupted
 - Clean exit not performed (crash/kill)
 - Remote tabs require reconnection
 
@@ -48,7 +48,7 @@ Recover from lost session, corrupted config files, lost SSH/FTP credentials, and
 ### Diagnosis
 
 1. Check Settings → Session → Remember open tabs
-2. Check file: `~/.config/gofle/saved_tabs.json` exists
+2. Check file: `~/.config/gofle/saved_session.json` exists
 3. Check GoFLE log for restore errors
 4. Try CLI: `gofle session show`
 
@@ -244,7 +244,7 @@ Same as [Lost SSH Credentials](#lost-ssh-credentials) — re-enter password in F
 
 ### Conditions
 
-- `saved_tabs.json` missing group info
+- `saved_session.json` missing group info
 - Group not saved with session
 - Config corrupted
 
@@ -253,11 +253,11 @@ Same as [Lost SSH Credentials](#lost-ssh-credentials) — re-enter password in F
 | Cause | Verified |
 |-------|----------|
 | Session not saved | Yes |
-| Group data not in saved_tabs | Yes |
+| Group data not in saved_session.json | Yes |
 
 ### Diagnosis
 
-1. Check `saved_tabs.json` for `groups` array
+1. Check `saved_session.json` for `groups` array
 2. Verify Settings → Session → Remember open tabs
 
 ### Resolution

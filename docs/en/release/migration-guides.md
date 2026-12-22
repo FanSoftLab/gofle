@@ -21,7 +21,7 @@ Guide users through breaking changes when upgrading GoFLE.
 | **Architecture** | Complete rewrite: Electron → Wails v2 | Reinstall; no in-place upgrade |
 | **Config Format** | New `settings.json` structure | Settings reset to defaults; reconfigure |
 | **Recent Files** | New `recent.json` with encryption | Previous recent list lost; reopen files |
-| **Session Restore** | New `saved_tabs.json` format | Previous session not restored |
+| **Session Restore** | New `saved_session.json` format | Previous session not restored |
 | **SSH Keys** | Encryption changed (AES-GCM) | Re-enter SSH passwords/key passphrases |
 | **CLI** | New `gofle` companion (separate binary) | Build `gofle` separately |
 | **Remote** | SSH only (v1); SSH + FTP (v2) | FTP users: new capability |

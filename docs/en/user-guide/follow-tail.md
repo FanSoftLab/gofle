@@ -38,8 +38,8 @@ Status bar shows: **Tail: PAUSED**
 | Source | Follow Mechanism |
 |--------|------------------|
 | **Local file** | 500 ms poller checks file size; reads new bytes via `pread` |
-| **SSH** | 2 second poller runs `tail -c +N` on remote; streams new lines |
-| **FTP/FTPS** | 30 second poller (configurable) checks file size; streams new bytes |
+| **SSH** | A `tail -c +N -f` session on the server streams new lines as they are written |
+| **FTP/FTPS** | 30 second poller checks file size; streams new bytes |
 
 New lines appear at bottom of log pane automatically.
 
@@ -106,7 +106,7 @@ Configure in **Settings → Viewer → Follow (tail)**:
 |---------|-------|------------|
 | Follow not updating (local) | File not growing / permissions | Verify file appended; check read permissions |
 | Follow not updating (SSH) | Host key changed or login rejected; other drops reconnect automatically | Open the log again; check `gofle.log` |
-| Follow not updating (FTP) | Poll interval too long | Reduce `streamProbeInterval` in Settings → Remote |
+| Follow not updating (FTP) | The size is checked every 30 s | Wait; the interval cannot be changed |
 | High CPU with follow | Very high log rate | Disable follow; use search with Range: Last N lines |
 | Follow pauses unexpectedly | Clicked in results pane | Scroll to bottom in log pane to resume |
 

@@ -2,43 +2,76 @@
 
 > **Content type**: Reference — public Go APIs in `pkg/`.
 > **Audience**: Go developers, contributors
-> **Verified**: 2026-10-29 — matches source code
+> **Verified**: 2026-12-22 — matches `go doc ./pkg/...`
 
 ## Purpose
 
-Document public types and functions in Go backend packages for contributors and integrators.
+Document the main types and functions of the backend packages. For the full comments
+run `go doc -all ./pkg/<name>`.
+
+The module path `GoFLE` cannot be downloaded through the Go proxy, so these packages
+can be imported only inside this repository.
 
 ---
 
 ## pkg/indexer
 
+Uses only the standard library.
+
 ### `FileIndexer`
 
-Indexes a file by line offsets for random access.
+Random access to the lines of a log without loading it into memory. All line numbers
+are 0-based.
 
 ```go
-type FileIndexer struct {
-    // unexported
-}
+func NewFileIndexer(filePath string) (*FileIndexer, error) // opens and indexes the file
+func (fi *FileIndexer) Close() error
+func (fi *FileIndexer) UpdateIndex() (int, error)          // number of new lines
 
-func NewFileIndexer(path string) (*FileIndexer, error)
-func (i *FileIndexer) BuildIndex() error
-func (i *FileIndexer) UpdateIndex() (int, error)  // returns new lines count
-func (i *FileIndexer) GetLine(lineNum int) (string, error)  // 1-based
-func (i *FileIndexer) GetLines(start, count int) ([]string, error)
-func (i *FileIndexer) LineCount() int
-func (i *FileIndexer) Size() int64
-func (i *FileIndexer) Close() error
+func (fi *FileIndexer) FilePath() string
+func (fi *FileIndexer) FileSize() int64
+func (fi *FileIndexer) TotalLines() int64
+func (fi *FileIndexer) Generation() uint64
+func (fi *FileIndexer) TakeRebuiltFlag() bool
+func (fi *FileIndexer) GetLevelCounts() []LevelCount
+
+func (fi *FileIndexer) GetLine(lineIndex int64) (string, error)
+func (fi *FileIndexer) GetLineBytes(lineIndex int64) ([]byte, error)
+func (fi *FileIndexer) GetLineInto(lineIndex int64, b *strings.Builder) error
+func (fi *FileIndexer) GetLines(start, count int64) ([]LineItem, error)
+func (fi *FileIndexer) GetLinesBytes(start, count int64) ([][]byte, error)
+func (fi *FileIndexer) ScanLines(start, count int64, fn func(idx int64, line []byte) bool) error
+func (fi *FileIndexer) ScanLinesRetry(start, count int64, fn func(idx int64, line []byte) bool) error
+
+func (fi *FileIndexer) Truncated() bool
+func (fi *FileIndexer) SetTruncated(truncated bool)
 ```
 
 **Behavior**:
-- Builds a compact table of line-start byte offsets (`offsetTable`: blocks of 64 lines, base offset + 2/4/8-byte deltas, ~2.2 bytes per line)
-- Uses `pread` for random access — no full file load
-- `UpdateIndex()` stats file, reads new bytes from last offset. When the path names another non-empty file (rename rotation) or the file shrank, it rebuilds the index and bumps `Generation()`
-- Opens regular files only (`ErrNotRegularFile`)
-- `Truncated()` reports that a compressed log was cut at `MaxDecompressedSize` (10 GB)
-- `CreateExportFile(path, sources...)` refuses to overwrite the log being exported (`ErrExportOverSource`)
-- Thread-safe with `sync.RWMutex`
+
+- Keeps a table of line offsets, about 2.2 bytes per line. Lines are read from disk on demand.
+- Opens regular files only; otherwise returns `ErrNotRegularFile`.
+- `UpdateIndex` reads only the new bytes. If the file shrank, or its name now belongs to
+  another non-empty file, it rebuilds the index and increases `Generation()`.
+- A last line without a line break is not counted until the line break arrives.
+- `ScanLines` is the fast way to read many lines. The slice given to `fn` is valid only
+  during the call. If the index is rebuilt during the scan, it returns `ErrIndexRebuilt`.
+- `GetLine` past the end returns `ErrLineOutOfRange`.
+- Safe for concurrent use.
+
+### Compressed logs and exports
+
+```go
+const MaxDecompressedSize = 10 << 30 // 10 GB
+
+func EnsureDecompressed(path string) (indexedPath string, truncated bool, cleanup func(), err error)
+func CreateExportFile(path string, sources ...string) (*os.File, error)
+```
+
+- `EnsureDecompressed` unpacks `.gz`, `.tgz` and `.tar.gz` to a temporary file. Other
+  paths are returned unchanged. `truncated` is true if the log was longer than
+  `MaxDecompressedSize`. Call `cleanup` when the file is no longer needed.
+- `CreateExportFile` returns `ErrExportOverSource` if `path` is one of `sources`.
 
 ---
 
@@ -46,279 +79,145 @@ func (i *FileIndexer) Close() error
 
 ### `SearchEngine`
 
-Parallel regex/substring search over line ranges.
+Searches the lines of a `FileIndexer` in parallel. Results are sorted 0-based line numbers.
 
 ```go
-type SearchEngine struct {
-    // unexported
-}
+func NewSearchEngine(idx *indexer.FileIndexer) *SearchEngine
 
-func NewSearchEngine(indexer *indexer.FileIndexer) *SearchEngine
-func (e *SearchEngine) Search(req SearchRequest) (*SearchResult, error)
-func (e *SearchEngine) SearchRange(req SearchRequest, start, end int) (*SearchResult, error)
+func (se *SearchEngine) Search(opts SearchOptions) ([]int64, error)
+func (se *SearchEngine) SearchWithContext(ctx context.Context, opts SearchOptions) ([]int64, error)
+func (se *SearchEngine) SearchWithProgress(ctx context.Context, opts SearchOptions, onProgress func(int64)) ([]int64, error)
+func (se *SearchEngine) SearchRange(ctx context.Context, opts SearchOptions, start, end int64) ([]int64, error)
+func (se *SearchEngine) SearchRangeWithProgress(ctx context.Context, opts SearchOptions, start, end int64, onProgress func(int64)) ([]int64, error)
+func (se *SearchEngine) SearchWithLevelCounts(ctx context.Context, opts SearchOptions) (SearchResult, error)
+
+func (se *SearchEngine) FilterLines(ctx context.Context, opts SearchOptions, lines []int64) ([]int64, error)
+func (se *SearchEngine) ApplyAdvancedFilters(ctx context.Context, opts SearchOptions, lines []int64) ([]int64, error)
+
+func ExpandMatchesWithContext(matches []int64, before, after int, totalLines int64) []int64
 ```
 
-### `SearchRequest`
+- `FilterLines` keeps the lines that match `SecondaryQuery`.
+- `ApplyAdvancedFilters` applies the exclude, level, time and nearby filters.
+- `ExpandMatchesWithContext` adds the neighboring lines of each match.
+
+### `SearchOptions`
 
 ```go
-type SearchRequest struct {
+type SearchOptions struct {
     Query          string
-    Regex          bool
+    SecondaryQuery string
+    SecondaryMode  string // "and" (default) | "or"
+    IsRegex        bool   // Go RE2 syntax, applies to both queries
     CaseSensitive  bool
-    Invert         bool
-    AndQuery       string
-    AndLogic       string // "and" | "or"
-    Range          SearchRange
-    Nearby         NearbyFilter
-    Levels         []string
-    Time           TimeFilter
-    Exclude        ExcludeFilter
-    Top            bool
-    ContextBefore  int
-    ContextAfter   int
+    InvertMatch    bool
+
+    ExcludePatterns []string
+    ExcludeIsRegex  bool
+
+    NearbyQuery  string
+    NearbyMode   string // "before" | "after" | "either" (default)
+    NearbyWindow int    // lines, at most 200
+
+    Levels []string // ERROR, WARN, INFO, DEBUG, OTHER
+
+    LineStart, LineEnd int64 // [LineStart, LineEnd); LineEnd 0 = end of file
+
+    TimeFrom, TimeTo string // RFC 3339 or "2006-01-02 15:04:05", inclusive
+    TimeRequireStamp bool   // drop lines without a timestamp
+
+    MatchAll bool // return every line in the range
+
+    ContextBefore, ContextAfter int // at most 50
 }
-```
 
-### `SearchRange`
-
-```go
-type SearchRange struct {
-    Mode  string // "all", "cursor_down", "cursor_up", "lines", "last_n"
-    Start int    // 1-based
-    End   int    // 0 = EOF
-    LastN int
-}
-```
-
-### `NearbyFilter`
-
-```go
-type NearbyFilter struct {
-    Pattern string
-    Mode    string // "before", "after", "either"
-    Window  int
-}
-```
-
-### `TimeFilter`
-
-```go
-type TimeFilter struct {
-    From            string // YYYY-MM-DD
-    To              string // YYYY-MM-DD
-    RequireTimestamp bool
-}
-```
-
-### `ExcludeFilter`
-
-```go
-type ExcludeFilter struct {
-    Patterns   []string
-    AsRegex    bool
-}
-```
-
-### `SearchResult`
-
-```go
 type SearchResult struct {
-    Matches      []MatchLine
-    TotalMatches int
-    TotalLines   int
-    DurationMs   int64
+    Matches               []int64
+    ErrorCount, WarnCount int64
 }
 ```
 
-### `MatchLine`
-
-```go
-type MatchLine struct {
-    LineNumber int
-    Text       string
-    Highlights []HighlightRange
-}
-```
+`Options` is an alias of `SearchOptions`.
 
 ---
 
 ## pkg/config
 
-### `Config`
-
-Manages settings, recent files, sessions, encryption.
-
-```go
-type Config struct {
-    // unexported
-}
-
-func NewConfig() (*Config, error)
-func (c *Config) Load() error
-func (c *Config) Save() error
-```
-
-#### Settings
+`AppConfig` holds the settings, recent files, session, input history and stored
+credentials. The files are described in [Config Files](../configuration/config-files.md).
 
 ```go
-type Settings struct {
-    Theme                    string
-    Language                 string
-    SaveTabsExit             bool
-    SearchPaneHeight         int
-    WindowWidth, WindowHeight int
-    WindowMaximized          bool
-    FontFamily               string
-    FontSize                 int
-    LineDensity              string
-    WordWrap                 bool
-    ShowLineNumbers          bool
-    ViewMode                 string
-    DefaultFollow            bool
-    DefaultSearchCase        bool
-    DefaultSearchRegex       bool
-    DefaultSearchInvert      bool
-    SearchOrientation        string
-    SearchSide               string
-    StartupBehavior          string
-    ConfirmCloseRemoteTab    bool
-    MaxRecent                int
-    MaxHistory               int
-    SSHTimeout               int
-    StallTimeout             int
-    AutoAcceptHostKey        bool
-    ConnMaxAttempts          int
-    ConnWindow               int
-    ConnLockout              int
-    SecretKey                string // base64 AES-GCM key
-}
+func DefaultDir() string // <user config dir>/gofle
+func LoadConfig() (*AppConfig, error)
+
+func (c *AppConfig) Save() error
+func (c *AppConfig) SaveDebounced()
+func (c *AppConfig) FlushSave() error
 ```
 
-#### Recent Files
+| Area | Methods |
+|------|---------|
+| Recent files | `GetRecentFiles`, `AddRecentFile`, `RemoveRecentFile`, `ClearRecentFiles` |
+| Session | `GetSavedSession`, `SaveSession`, `ClearSavedSession` |
+| Input history | `GetInputHistory`, `AddInputHistory`, `RemoveInputHistoryItem`, `ClearInputHistory`, `SetMaxHistorySize` |
+| Search presets (CLI) | `GetSearchPresets`, `AddSearchPreset`, `RemoveSearchPreset`, `ImportGUIPresets` |
+| Credentials | `EncryptSecret`, `DecryptSecret`, `ForgetStoredPasswords` |
+| Trust stores | `KnownHostsPath`, `FTPCertsPath` |
 
-```go
-type RecentEntry struct {
-    Scheme          string // "local", "ssh", "ftp"
-    Path            string // local path or canonical remote key
-    Host            string
-    Port            int
-    Username        string
-    AuthType        string // "password", "key"
-    KeyPath         string
-    KeyPassphrase   string // encrypted
-    Password        string // encrypted
-    RemotePath      string
-    TLSMode         string
-    CanonicalKey    string // dedup key
-    LastOpened      time.Time
-}
+Settings are exported fields of `AppConfig`. Hold `Mu` when you read or change them
+directly; the methods lock it themselves.
 
-func (c *Config) GetRecent() (local, ssh, ftp []RecentEntry)
-func (c *Config) AddRecent(entry RecentEntry)
-func (c *Config) RemoveRecent(canonicalKey string)
-func (c *Config) ClearRecent()
-```
-
-#### Saved Session
-
-```go
-type SavedTab struct {
-    Type        string // "local", "ssh", "ftp"
-    Path        string
-    Host        string
-    Port        int
-    Username    string
-    AuthType    string
-    KeyPath     string
-    KeyPassphrase string // encrypted
-    Password    string // encrypted
-    RemotePath  string
-    TLSMode     string
-    Name        string
-    Group       string
-    ScrollPos   int
-    SearchQuery string
-    Follow      bool
-}
-
-type SavedSession struct {
-    Tabs    []SavedTab
-    Active  int
-    Groups  []TabGroup
-}
-
-func (c *Config) GetSavedSession() *SavedSession
-func (c *Config) SaveSession(session *SavedSession)
-func (c *Config) ClearSession()
-```
-
-#### Encryption
-
-```go
-func (c *Config) Encrypt(plaintext string) (string, error)  // returns base64
-func (c *Config) Decrypt(ciphertext string) (string, error)
-```
-
-**Algorithm**: AES-GCM, 256-bit key from `SecretKey` (32 bytes, base64 in settings)
-
-#### Search Presets
-
-```go
-type SearchPreset struct {
-    Name     string
-    Nearby   NearbyFilter
-    Levels   []string
-    Time     TimeFilter
-    Exclude  ExcludeFilter
-    Range    SearchRange
-}
-
-func (c *Config) GetPresets() []SearchPreset
-func (c *Config) SavePreset(preset SearchPreset)
-func (c *Config) DeletePreset(name string)
-```
+`GetRecentFiles` and `GetSavedSession` return decrypted passwords. `App` removes them
+before it sends the data to the frontend.
 
 ---
 
 ## pkg/remote
 
-### Interfaces
+The contract that `pkg/ssh` and `pkg/ftp` share. Those two packages never import each other.
 
 ```go
+const (
+    ProtocolSSH = "ssh"
+    ProtocolFTP = "ftp"
+)
+
 type Streamer interface {
-    Stream(ctx context.Context, remotePath, localPath string) error
+    LocalPath() string  // local copy that the indexer reads
+    Downloaded() int64
+    RemoteTotal() int64
+    KeepTempFile()      // do not delete the copy on Close
     Close() error
 }
 
 type Lister interface {
-    List(path string) ([]RemoteEntry, error)
+    ListDir(ctx context.Context, path string) ([]DirEntry, error)
+    HomeDir(ctx context.Context) (string, error)
+    Close() error
 }
 
-type RemoteEntry struct {
-    Name     string
-    Path     string
-    IsDir    bool
-    Size     int64
-    ModTime  time.Time
-    Mode     string
+type DirEntry struct {
+    Name    string
+    Path    string
+    Kind    string // "dir" | "file" | "symlink"
+    Size    int64
+    ModTime int64  // unix seconds
 }
-```
 
-### Config
-
-```go
 type Config struct {
-    Host            string
-    Port            int
-    Username        string
-    Password        string
-    KeyPath         string
-    KeyPassphrase   string
-    RemotePath      string
-    TLSMode         string // "none", "explicit", "implicit"
-    Timeout         time.Duration
-    StallTimeout    time.Duration
-    InsecureAccept  bool
+    Protocol       string
+    Host           string
+    Port           int
+    Username       string
+    AuthType       string // "password" | "key"
+    Password       string
+    KeyPath        string
+    KeyPassphrase  string
+    RemoteFilePath string
+    TLSMode        string // FTP only
+    KnownHostsPath string // trust store; empty = default location
+    Progress       func(stage string, done, total int64)
+    StallTimeout   time.Duration
 }
 ```
 
@@ -326,85 +225,60 @@ type Config struct {
 
 ## pkg/ssh
 
-### `Streamer`
-
-Implements `remote.Streamer` for SSH.
-
 ```go
-func NewStreamer(cfg *remote.Config) (*Streamer, error)
-func (s *Streamer) Stream(ctx context.Context, remotePath, localPath string) error
-func (s *Streamer) Close() error
+func NewStreamer(cfg Config) (*Streamer, error)
+func NewStreamerContext(ctx context.Context, cfg Config) (*Streamer, error)
+func (s *Streamer) CleanupTempFile() error
+
+func NewLister(cfg Config) (*Lister, error)
+func WriteKnownHost(path, line string) error
 ```
+
+`ssh.Config` has the fields of `remote.Config` without `Protocol` and `TLSMode`, plus
+`ConnectTimeout`.
 
 **Behavior**:
-- Initial sync: `cat remotePath > localTemp`
-- Tail: `tail -c +N remotePath` every 2s
-- Host key verification via `~/.config/gofle/known_hosts` (OpenSSH format)
-- TOFU on first connect with fingerprint confirmation
 
-### `Lister`
-
-Implements `remote.Lister` for SSH.
-
-```go
-func NewLister(cfg *remote.Config) (*Lister, error)
-func (l *Lister) List(path string) ([]remote.RemoteEntry, error)
-```
-
-**Behavior**: `sftp` subsystem, `ls -la` parsing
+- First copy: `cat`. Files over 100 MB are copied in parallel parts with `dd`; if a part
+  is incomplete, the file is copied again in one stream.
+- Follow: a `tail -c +N -f` session. After a dropped connection it reconnects with a growing delay.
+- Keepalive every 30 s. The remote size is checked every 30 s to detect a rotation.
+- `Lister` runs GNU `find -printf`, so BusyBox, BSD and macOS servers cannot be browsed.
+- An unknown host key gives `HostKeyUnknownError`: pass its `Line` to `WriteKnownHost`
+  after the user agrees. A changed key gives `HostKeyMismatchError`.
 
 ---
 
 ## pkg/ftp
 
-### `Streamer`
-
-Implements `remote.Streamer` for FTP/FTPS.
-
 ```go
-func NewStreamer(cfg *remote.Config) (*Streamer, error)
-func (s *Streamer) Stream(ctx context.Context, remotePath, localPath string) error
-func (s *Streamer) Close() error
+func NewStreamer(ctx context.Context, cfg Config) (*Streamer, error)
+func NewLister(cfg Config) (*Lister, error)
+func WriteCertTrust(path, line string) error
 ```
+
+`ftp.Config` has the fields of `ssh.Config` plus `TLSMode`: empty or `explicit`,
+`implicit`, or `none` (unencrypted). Only password login is supported.
 
 **Behavior**:
-- Initial sync: `RETR` to local temp
-- Tail: `SIZE` poll every 30s, `REST` + `RETR` for new bytes
-- TLS modes: none, explicit (AUTH TLS), implicit (port 990)
-- Cert trust: `~/.config/gofle/ftp_certs` (host:port + SHA256)
 
-### `Lister`
-
-Implements `remote.Lister` for FTP.
-
-```go
-func NewLister(cfg *remote.Config) (*Lister, error)
-func (l *Lister) List(path string) ([]remote.RemoteEntry, error)
-```
-
-**Behavior**: `MLSD` or `LIST` parsing
-
-### Certificate Trust
-
-```go
-func WriteCertTrust(hostPort, fingerprint string) error
-func CheckCertTrust(hostPort, fingerprint string) (bool, error)
-```
+- First copy: `RETR`. Files over 100 MB are copied over several connections, with the
+  same fallback as SSH.
+- Follow: checks the size every 30 s and downloads the new bytes with `REST` and `RETR`.
+  After an error it reconnects.
+- An unknown certificate gives `CertUnknownError`: pass its `Line` to `WriteCertTrust`
+  after the user agrees. A changed certificate gives `CertMismatchError`.
 
 ---
 
 ## pkg/logging
 
-### `SetupLogging`
-
 ```go
-func SetupLogging(appName string) *slog.Logger
+func Setup(dir string) func()
 ```
 
-**Behavior**:
-- Outputs to stderr (JSON) + `gofle.log` in config dir
-- Level: INFO default, DEBUG with `GOFLE_LOG_LEVEL=debug`
-- Used by both desktop binary and `gofle` CLI
+Sets the default `slog` logger: text, level INFO, to stderr and `gofle.log` in `dir`.
+With an empty `dir` it writes only to stderr. The returned function closes the file.
 
 ---
 
@@ -412,16 +286,18 @@ func SetupLogging(appName string) *slog.Logger
 
 ```go
 var (
-    Version   = "dev"
-    Commit    = "none"
-    Date      = "unknown"
-    BuiltBy   = "unknown"
+    Version     = "dev"
+    BuildTime   = ""
+    BuildCommit = ""
+    BuildSource = "local"
 )
+
+func Get() Info
+func ParseSemVer(v string) (major, minor, patch int, prerelease, build string, ok bool)
+func FormatBuildTime() string
 ```
 
-Set at build time via `-ldflags` in `build.sh` and `.goreleaser.yaml`.
-
----
+The variables are set at build time with `-ldflags` in `build.sh` and `.goreleaser.yaml`.
 
 ## Related Information
 

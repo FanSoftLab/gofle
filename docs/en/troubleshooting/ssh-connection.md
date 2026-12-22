@@ -218,7 +218,6 @@ Resolve SSH connection, authentication, host key, and follow issues.
 
 - SSH connection dropped silently
 - Remote file rotated (logrotate)
-- Poll interval too long
 - Server not appending
 
 ### Possible Causes
@@ -227,7 +226,6 @@ Resolve SSH connection, authentication, host key, and follow issues.
 |-------|----------|
 | SSH session died | Yes |
 | Log rotation | Yes |
-| Poll interval (2s default) | Yes |
 | File not growing | Yes |
 
 ### Diagnosis
@@ -240,9 +238,8 @@ Resolve SSH connection, authentication, host key, and follow issues.
 ### Resolution
 
 1. Wait: GoFLE reconnects on its own. It stops if the host key changed or the login was rejected; then close the tab and reopen it from Recent
-2. Increase SSH keepalive: server `ClientAliveInterval 30` in `sshd_config`
-3. For log rotation: ensure GoFLE reopens file (automatic on size decrease)
-4. Reduce poll interval: not currently configurable (fixed 2s)
+2. No keepalive setting is needed on the server: GoFLE sends a keepalive every 30 seconds
+3. After a log rotation, wait up to 30 seconds: GoFLE starts over when it sees that the remote file became smaller
 
 ---
 

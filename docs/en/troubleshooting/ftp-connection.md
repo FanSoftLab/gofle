@@ -239,7 +239,7 @@ Resolve FTP/FTPS connection, authentication, certificate trust, TLS, and follow 
 
 ### Resolution
 
-1. Reduce poll interval: Settings → Remote → (not currently configurable, fixed 30s)
+1. Wait up to 30 seconds: the size is checked every 30 seconds, and this interval cannot be changed
 2. Increase server FTP timeout: vsftpd `idle_session_timeout`, `data_connection_timeout`
 3. For log rotation: GoFLE reopens on size decrease (automatic)
 4. Open passive port range in firewall

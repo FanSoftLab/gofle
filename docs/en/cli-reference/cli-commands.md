@@ -216,7 +216,7 @@ CLI uses same config directory as GUI:
 - `~/Library/Application Support/gofle/` (macOS)
 - `%APPDATA%\gofle\` (Windows)
 
-Shared files: `settings.json`, `recent.json`, `saved_tabs.json`, `search_presets.json`
+Shared files: `settings.json`, `recent.json`, `saved_session.json`, `search_presets.json`
 
 ## Related Information
 

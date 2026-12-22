@@ -180,7 +180,7 @@ Resolve slow indexing, high memory usage, UI lag, and search performance issues.
 ### Conditions
 
 - Very high log rate (1000+ lines/sec)
-- Follow polls every 500ms (local) / 2s (SSH) / 30s (FTP)
+- Follow polls every 500ms (local) / 30s (FTP); SSH streams new lines
 - Regex search active + follow
 
 ### Possible Causes

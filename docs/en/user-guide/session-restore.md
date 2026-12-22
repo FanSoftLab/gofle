@@ -68,14 +68,14 @@ gofle session clear
 ```
 
 **Config file**:
-- Delete `~/.config/gofle/saved_tabs.json`
+- Delete `~/.config/gofle/saved_session.json`
 
 ## Expected Result
 
 - On launch: previously open tabs appear
 - Remote tabs show "Connecting..." → "Indexing..." → content
 - Tab order, groups, active tab preserved
-- Scroll position per tab preserved
+- Scroll position and search text are not saved
 
 ## Verification
 
@@ -99,7 +99,7 @@ gofle session clear
 
 | File | Purpose |
 |------|---------|
-| `saved_tabs.json` | Snapshot of open tabs (when enabled) |
+| `saved_session.json` | Snapshot of open tabs (when enabled) |
 | `recent.json` | Recent files list (credentials encrypted) |
 | `settings.json` | `save_tabs_exit` flag |
 

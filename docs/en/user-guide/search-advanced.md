@@ -161,7 +161,7 @@ metrics
 
 **Manage**:
 - **Delete**: hover preset, click ×
-- Stored in `localStorage` (shared GUI/CLI via `search_presets.json`)
+- Stored in the window storage of the desktop app. The CLI keeps its own presets in `search_presets.json`
 
 ## Expected Result
 

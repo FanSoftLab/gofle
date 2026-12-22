@@ -79,7 +79,7 @@ Same backend as GUI → identical search, indexing, remote streaming behavior.
 |-------|------------|----------|
 | Recent files | `recent.json` | Config directory |
 | Search presets | `search_presets.json` | Config directory |
-| Saved session | `saved_tabs.json` | Config directory |
+| Saved session | `saved_session.json` | Config directory |
 | Settings | `settings.json` | Config directory (viewer settings only) |
 
 ## Viewer Modes

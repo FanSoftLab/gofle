@@ -2,7 +2,7 @@
 
 > **Content type**: Reference — complete settings in tabular format for quick lookup.
 > **Audience**: Advanced users, administrators
-> **Verified**: 2026-10-29 — matches `pkg/config/config.go` defaults
+> **Verified**: 2026-12-22 — matches `pkg/config/config.go` and the Settings dialog
 
 ## Purpose
 
@@ -10,55 +10,65 @@ Single-table reference of all settings with keys, types, defaults, and config fi
 
 ## Complete Settings Table
 
-| Setting Key | JSON Key | Type | Default | Valid Values | Config File | Since | Requires Restart |
-|-------------|----------|------|---------|--------------|-------------|-------|------------------|
-| **Appearance** |
-| Theme | `theme` | string | `system` | `dark`, `light`, `dracula`, `system` | settings.json | v2.0 | Yes |
-| Language | `language` | string | `system` | `uk`, `en`, `system` | settings.json | v2.0 | Yes |
-| Log Font | `font_family` | string | `JetBrains Mono` | `JetBrains Mono`, `Fira Code`, `Cascadia Code`, `System` | settings.json | v2.0 | No |
-| Font Size | `font_size` | int | `13` | `10`–`24` | settings.json | v2.0 | No |
-| Line Density | `line_density` | string | `normal` | `compact`, `normal`, `comfortable` | settings.json | v2.0 | No |
-| Word Wrap | `word_wrap` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| Line Numbers | `show_line_numbers` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| **Viewer** |
-| View Mode | `view_mode` | string | `split` | `split`, `results`, `normal` | settings.json | v2.0 | No |
-| Follow on Open | `default_follow` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| Search Orientation | `search_orientation` | string | `horizontal` | `horizontal`, `vertical` | settings.json | v2.0 | No |
-| Results Side | `search_side` | string | `bottom` | `bottom`, `top`, `left`, `right` | settings.json | v2.0 | No |
-| **Search** |
-| Context Before | `context_before` | int | `0` | `0`–`100` | settings.json | v2.0 | No |
-| Context After | `context_after` | int | `0` | `0`–`100` | settings.json | v2.0 | No |
-| Default Nearby Mode | `nearby_mode` | string | `either` | `either`, `before`, `after` | settings.json | v2.0 | No |
-| Default Nearby Window | `nearby_window` | int | `10` | `1`–`200` | settings.json | v2.0 | No |
-| Exclude as Regex | `exclude_as_regex` | bool | `false` | `true`, `false` | settings.json | v2.0 | No |
-| Require Timestamp | `require_timestamp` | bool | `false` | `true`, `false` | settings.json | v2.0 | No |
-| Top Max Unique | `top_limit` | int | `100` | `10`–`10000` | settings.json | v2.0 | No |
-| Highlight Primary | `hl_primary` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| Highlight AND | `hl_secondary` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| Highlight Nearby | `hl_nearby` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| Highlight Exclude | `hl_exclude` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| **Session** |
-| Remember Tabs | `save_tabs_exit` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| Recent List Size | `max_recent` | int | `50` | `10`–`500` | settings.json | v2.0 | No |
-| Search History Size | `max_history` | int | `50` | `10`–`200` | settings.json | v2.0 | No |
-| Confirm Close Remote | `confirm_close_remote_tab` | bool | `true` | `true`, `false` | settings.json | v2.0 | No |
-| **CLI** |
-| CLI Mouse | `cli_mouse` | bool | `true` | `true`, `false` | settings.json | Unreleased | No |
-| **Remote** |
-| Connection Timeout | `ssh_timeout` | int | `15` | `5`–`120` (sec) | settings.json | v2.0 | No |
-| Stall Timeout | `stall_timeout` | int | `30` | `10`–`300` (sec) | settings.json | v2.0 | No |
-| Auto-Accept Host Key | `auto_accept_host_key` | bool | `false` | `true`, `false` | settings.json | v2.0 | No |
-| Remember Passwords | `remember_passwords` | bool | `true` | `true`, `false` (deletes stored); also in TUI settings | settings.json | Unreleased | No |
-| Failed Attempt Limit | `conn_max_attempts` | int | `20` | `1`–`100` | settings.json | v2.0 | No |
-| Attempt Window | `conn_attempt_window_min` | int | `5` | `1`–`120` (min) | settings.json | v2.0 | No |
-| Lockout Duration | `conn_lockout_min` | int | `1` | `1`–`120` (min) | settings.json | v2.0 | No |
-| **Internal** |
-| Master Key | — | 32 random bytes | generated | — | OS credential store, or `secret.key` | Unreleased | N/A |
-| Window Width | `window_width` | int | `1200` | — | settings.json | v2.0 | No |
-| Window Height | `window_height` | int | `800` | — | settings.json | v2.0 | No |
-| Window Maximized | `window_maximized` | bool | `true` | — | settings.json | v2.0 | No |
-| Search Pane Height | `search_pane_height` | int | `250` | — | settings.json | v2.0 | No |
-| Startup Behavior | `startup_behavior` | string | `session` | `session`, `empty`, `open` | settings.json | v2.0 | No |
+All settings are in `settings.json`. A missing key gets the default. No setting needs a
+restart unless noted.
+
+| Setting | JSON Key | Type | Default | Valid Values |
+|---------|----------|------|---------|--------------|
+| **Appearance** | | | | |
+| Theme | `theme` | string | `system` | `system`, `dark`, `light` |
+| Language | `language` | string | `system` | `system`, `uk`, `en` |
+| Log Font | `log_font_family` | string | `monospace` | CSS font list, for example `'JetBrains Mono', monospace` |
+| Font Size | `log_font_size` | int | `13` | `11`–`22`; other values reset to `13` |
+| Line Density | `line_density` | string | `normal` | `compact`, `normal`, `comfortable` |
+| Word Wrap | `word_wrap` | bool | `false` | `true`, `false` |
+| Line Numbers | `show_line_numbers` | bool | `true` | `true`, `false` |
+| **Viewer** | | | | |
+| View Mode | `view_mode` | string | `split` | `split`, `results`, `normal` |
+| Follow on Open | `default_follow` | bool | `true` | `true`, `false` |
+| Match Case on Open | `default_search_case` | bool | `false` | `true`, `false` |
+| Regex on Open | `default_search_regex` | bool | `false` | `true`, `false` |
+| Invert on Open | `default_search_invert` | bool | `false` | `true`, `false` |
+| Results Orientation | `search_orientation` | string | `horizontal` | `horizontal`, `vertical` |
+| Results Side | `search_side` | string | `bottom` | `bottom`, `top`, `left`, `right` |
+| **Search** | | | | |
+| Second Field Mode | `default_search_combine` | string | `or` | `or`, `and` |
+| Context Before | `ctx_before` | int | `0` | `0`–`50` |
+| Context After | `ctx_after` | int | `0` | `0`–`50` |
+| Nearby Mode | `nearby_mode` | string | `either` | `either`, `before`, `after` |
+| Nearby Window | `nearby_window` | int | `10` | from `1`; the search uses at most `200` |
+| Exclude as Regex | `exclude_regex_default` | bool | `false` | `true`, `false` |
+| Require Timestamp | `time_require_stamp` | bool | `false` | `true`, `false` |
+| Top: Max Rows | `top_limit` | int | `100` | `10`–`1000` |
+| Highlight Primary | `hl_primary` | bool | `true` | `true`, `false` |
+| Highlight AND | `hl_secondary` | bool | `true` | `true`, `false` |
+| Highlight Nearby | `hl_nearby` | bool | `true` | `true`, `false` |
+| Highlight Exclude | `hl_exclude` | bool | `false` | `true`, `false` |
+| **Session** | | | | |
+| Remember Open Tabs | `save_tabs_exit` | bool | `true` | `true`, `false` (deletes the saved session) |
+| On Startup | `startup_behavior` | string | `session` | `session`, `empty`, `open_dialog` |
+| Confirm Closing Remote Tabs | `confirm_close_tab` | bool | `true` | `true`, `false` |
+| Recent List Size | `max_recent_files` | int | `20` | `1`–`200` |
+| Search History Size | `max_history_size` | int | `100` | `1`–`1000` |
+| **Remote** | | | | |
+| Connection Timeout | `ssh_connect_timeout_sec` | int | `10` | `3`–`120` seconds |
+| Download Silence Timeout | `remote_stall_timeout_sec` | int | `60` | `10`–`600` seconds |
+| Auto-Accept Host Key | `auto_accept_host_key` | bool | `false` | `true`, `false` |
+| Remember Passwords | `remember_passwords` | bool | `true` | `true`, `false` (deletes stored passwords) |
+| Failed Attempt Limit | `conn_max_attempts` | int | `20` | `1`–`100` |
+| Attempt Window | `conn_attempt_window_min` | int | `5` | `1`–`120` minutes |
+| Lockout Duration | `conn_lockout_min` | int | `1` | `1`–`120` minutes |
+| **CLI** | | | | |
+| Mouse Capture | `cli_mouse` | bool | `true` | `true`, `false`; key `M` in the viewer |
+| **Not in the Settings dialog** | | | | |
+| Default SSH Port | `default_ssh_port` | int | `22` | |
+| Default FTP Port | `default_ftp_port` | int | `21` | |
+| Window Size | `window_width`, `window_height` | int | `1280`, `800` | Saved on exit |
+| Window Maximized | `window_maximized` | bool | `true` | Saved on exit |
+| Results Pane Size | `search_pane_height`, `search_pane_width` | int | `0` (automatic) | Saved when you resize the pane |
+
+The master key for stored passwords is not a setting. See
+[Encryption Details](config-files.md#encryption-details).
 
 ## Default Search Presets (Built-in)
 
@@ -66,14 +76,11 @@ None — presets are user-created only.
 
 ## Environment Variables
 
-GoFLE does not read settings from environment variables. All configuration via JSON files.
+| Variable | Description |
+|----------|-------------|
+| `GOFLE_KEYRING=off` | Keep the master key in `secret.key` instead of the OS credential store |
 
-## Version History
-
-| Version | Changes |
-|---------|---------|
-| v2.0 | Initial settings structure |
-| v2.1 | Added `dracula` theme, `comfortable` density, remote lockout settings |
+Settings themselves cannot be set with environment variables.
 
 ## Related Information
 
