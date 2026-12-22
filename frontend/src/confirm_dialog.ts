@@ -14,7 +14,7 @@ export function showConfirm(message: string, opts?: { title?: string; ok?: strin
           <p class="app-confirm-message">${escapeHtml(message)}</p>
         </div>
         <div class="modal-actions app-confirm-actions">
-          <button type="button" class="btn-secondary" data-act="cancel">${escapeHtml(opts?.cancel || 'Cancel')}</button>
+          <button type="button" class="btn-secondary" data-act="cancel" data-modal-cancel>${escapeHtml(opts?.cancel || 'Cancel')}</button>
           <button type="button" class="btn-primary" data-act="ok">${escapeHtml(opts?.ok || 'OK')}</button>
         </div>
       </div>`;
@@ -26,8 +26,8 @@ export function showConfirm(message: string, opts?: { title?: string; ok?: strin
       resolve(val);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close(false);
-      if (e.key === 'Enter') close(true);
+      // On a focused button Enter already means that button, Cancel included.
+      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) close(true);
     };
     document.addEventListener('keydown', onKey);
     overlay.querySelector('[data-act="cancel"]')?.addEventListener('click', () => close(false));

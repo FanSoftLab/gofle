@@ -183,7 +183,9 @@ export class AdvancedSearchBar {
     this.bindChips();
     this.syncChipActive();
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.activePanel) this.closePanel();
+      if (e.key !== 'Escape' || !this.activePanel) return;
+      e.stopPropagation(); // the global Escape would also clear the search
+      this.closePanel();
     });
   }
 

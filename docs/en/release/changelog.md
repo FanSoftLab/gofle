@@ -88,6 +88,19 @@ Complete history of user-visible changes for each GoFLE release.
 
 ### Fixed
 
+- **Desktop layout in small windows.** Below about 1180 px the search box moves
+  to a second toolbar row; before, the match navigation and save buttons were cut
+  off. The status bar stays on one line, dialogs taller than the window scroll,
+  and the window cannot be made smaller than 640×480.
+- **Desktop dialogs and the keyboard.** `Esc` closes every dialog and menu and no
+  longer clears the search behind it. Focus moves into the dialog and back,
+  `Tab` stays inside, `Enter` submits (go to line, connect, rename), and
+  single-key shortcuts do not act on the log under a dialog. `F1` opened the help
+  and the shortcut list on top of each other; the list is now only on `?`.
+- **Log context menu** stays inside the window.
+- **Light theme:** search matches and the selected pane layout were white on a
+  pale background. The dark theme has lighter secondary text. Small buttons are
+  now at least 24×24 px.
 - **Remote logs over 100 MB could be corrupted.** Parallel SSH and FTP
   downloads wrote to the wrong places in the local copy, and FTP could crash.
   Every part is now checked; if one is incomplete, the file is downloaded again

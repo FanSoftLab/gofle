@@ -1,3 +1,4 @@
+import { showMenuAt } from './menu_position';
 import { t } from './i18n';
 import { showToast } from './toast';
 import type { AppContext } from './app_context';
@@ -76,9 +77,7 @@ export class ContextMenu {
                     (this as any)._selScroller = null;
                 }
                 this.updateCopyLabels(this.selectionCount((this as any)._selRange, (this as any)._selScroller));
-                ctxMenuMain.style.left = `${e.clientX}px`;
-                ctxMenuMain.style.top = `${e.clientY}px`;
-                ctxMenuMain.classList.remove('hidden');
+                showMenuAt(ctxMenuMain, e);
                 ctxMenuFilter.classList.add('hidden');
             }
         });
@@ -109,9 +108,7 @@ export class ContextMenu {
                     (this as any)._selScroller = null;
                 }
                 this.updateCopyLabels(this.selectionCount((this as any)._selRange, (this as any)._selScroller));
-                ctxMenuFilter.style.left = `${e.clientX}px`;
-                ctxMenuFilter.style.top = `${e.clientY}px`;
-                ctxMenuFilter.classList.remove('hidden');
+                showMenuAt(ctxMenuFilter, e);
                 ctxMenuMain.classList.add('hidden');
             }
         });

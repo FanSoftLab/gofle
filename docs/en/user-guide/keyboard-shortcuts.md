@@ -52,7 +52,7 @@ Complete reference of all keyboard shortcuts for efficient GoFLE usage.
 | Shortcut | Action | Context |
 |----------|--------|---------|
 | `F1` | Open Help | Global |
-| `?` | Open Help | Global |
+| `?` | Show the shortcut list | Global |
 | `Ctrl+,` | Open Settings | Global |
 
 ### Export

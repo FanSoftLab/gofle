@@ -8,6 +8,7 @@ import {
   type HelpSection,
 } from './help_content';
 import { t } from './i18n';
+import { topModal } from './modal_keys';
 import logoUrl from './assets/logo.svg';
 
 function escapeHtml(s: string): string {
@@ -102,10 +103,9 @@ export class HelpModal {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'F1') {
         e.preventDefault();
-        this.open();
-      }
-      if (e.key === 'Escape' && !this.modal.classList.contains('hidden')) {
-        this.close();
+        const top = topModal();
+        if (top === this.modal) this.close();
+        else if (!top) this.open();
       }
     });
 

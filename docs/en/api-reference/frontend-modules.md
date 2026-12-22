@@ -21,6 +21,8 @@ TypeScript built with Vite, without a UI framework. The markup is in `frontend/i
 | `search_advanced.ts` | `AdvancedSearchBar`, `AdvFilterState` | Advanced filter chips, forms and presets |
 | `input_history.ts` | `InputHistory` | History drop-down of the search field |
 | `modal_controller.ts` | `ModalController` | Recent files and go-to-line dialogs |
+| `modal_keys.ts` | `initModalKeys`, `topModal` | Escape, Enter, Tab and focus in all dialogs |
+| `menu_position.ts` | `showMenuAt` | Context menu position inside the window |
 | `ssh_handler.ts` | `SSHHandler` | SSH/FTP connection form, remote browser, trust prompt |
 | `settings_manager.ts` | `SettingsManager`, `getPrefs`, `AppPrefs`, `apply*` functions | Loads, applies and saves settings |
 | `context_menu.ts` | `ContextMenu` | Right-click menus |

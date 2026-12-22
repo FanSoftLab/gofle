@@ -1,3 +1,4 @@
+import { showMenuAt } from './menu_position';
 import { t } from './i18n';
 import { showToast } from './toast';
 import { showConfirm } from './confirm_dialog';
@@ -669,16 +670,6 @@ export class TabManager {
         this.ctx.ctxMenuGroup.classList.add('hidden');
     };
 
-    private showMenu = (menu: HTMLElement, e: MouseEvent) => {
-        menu.classList.remove('hidden');
-        // Keep the menu inside the viewport.
-        const rect = menu.getBoundingClientRect();
-        const left = Math.min(e.clientX, window.innerWidth - rect.width - 4);
-        const top = Math.min(e.clientY, window.innerHeight - rect.height - 4);
-        menu.style.left = `${Math.max(0, left)}px`;
-        menu.style.top = `${Math.max(0, top)}px`;
-    };
-
     private menuItem = (label: string, onClick: () => void): HTMLElement => {
         const el = document.createElement('div');
         el.className = 'ctx-item';
@@ -777,7 +768,7 @@ export class TabManager {
         menu.appendChild(this.menuItem(t('ctx_tab_close_right'), () => this.closeTabsToTheRight(tabId)));
 
         this.ctx.ctxMenuGroup.classList.add('hidden');
-        this.showMenu(menu, e);
+        showMenuAt(menu, e);
     };
 
     private openGroupContextMenu = (groupId: string, e: MouseEvent) => {
@@ -798,7 +789,7 @@ export class TabManager {
         menu.appendChild(this.menuItem(t('ctx_group_close'), () => this.closeGroup(groupId)));
 
         this.ctx.ctxMenuTab.classList.add('hidden');
-        this.showMenu(menu, e);
+        showMenuAt(menu, e);
     };
 
     // ------------------------------------------------------------------ modals

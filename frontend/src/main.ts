@@ -14,6 +14,7 @@ import { SettingsManager, applyLogFontSize, getPrefs } from './settings_manager'
 import { ContextMenu } from './context_menu';
 import { AdvancedSearchBar, migrateLegacyPresets } from './search_advanced';
 import { HelpModal } from './help_modal';
+import { initModalKeys, topModal } from './modal_keys';
 
 type FileStatsResponse = any;
 
@@ -1291,12 +1292,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         ctx.triggerSearch();
     });
 
+    initModalKeys();
+
     function inTextField(e: KeyboardEvent): boolean {
         const el = e.target as HTMLElement | null;
         return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
     }
 
-    document.getElementById('btn-close-help')?.addEventListener('click', () => {
+    document.getElementById('btn-close-hotkeys')?.addEventListener('click', () => {
         document.getElementById('help-overlay')?.classList.add('hidden');
     });
 
@@ -1418,6 +1421,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     // keys that must not fire while typing in a text field.
     window.addEventListener('keydown', (e) => {
         const helpEl = document.getElementById('help-overlay');
+
+        // Shortcuts act on the main window, so they are off under a dialog.
+        // Ctrl+R stays blocked: the webview would reload the page.
+        const modal = topModal();
+        if (modal) {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') e.preventDefault();
+            if (e.key === '?' && modal === helpEl) helpEl.classList.add('hidden');
+            return;
+        }
 
         // Ctrl/Cmd shortcuts — available even when focus is in an input.
         // Ctrl/Cmd+Shift+C: always copy whole selected line(s) (context-menu
@@ -1547,13 +1559,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
-        // Escape: close help → clear search if focused/has text → blur.
+        // Escape: clear search if focused/has text → blur.
         if (e.key === 'Escape') {
-            if (helpEl && !helpEl.classList.contains('hidden')) {
-                e.preventDefault();
-                helpEl.classList.add('hidden');
-                return;
-            }
             const active = document.activeElement as HTMLElement | null;
             const inSearch =
                 active === ctx.searchInput || active?.id === 'secondary-search-input';
@@ -1575,13 +1582,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 clearSearch();
                 return;
             }
-        }
-
-        // Help overlays — available even while typing (F1 always, ? outside fields).
-        if (e.key === 'F1') {
-            e.preventDefault();
-            helpEl?.classList.toggle('hidden');
-            return;
         }
 
         // Plain keys that must not steal keystrokes from inputs.

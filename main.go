@@ -64,6 +64,8 @@ func run() int {
 		Title:            windowTitle(),
 		Width:            winWidth,
 		Height:           winHeight,
+		MinWidth:         640,
+		MinHeight:        480,
 		WindowStartState: startState,
 		AssetServer: &assetserver.Options{
 			Assets: assets,

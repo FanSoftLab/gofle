@@ -220,7 +220,7 @@
             </div>
             <div class="modal-actions">
                 <button id="btn-clear-recent" class="btn-danger" data-i18n="btn_clear_history">Очистити</button>
-                <button id="btn-close-recent" data-i18n="btn_close">Закрити</button>
+                <button id="btn-close-recent" data-modal-cancel data-i18n="btn_close">Закрити</button>
             </div>
         </div>
     </div>
@@ -244,8 +244,8 @@
             </div>
             <div class="modal-actions">
                 <button id="btn-delete-group" class="btn-danger hidden" data-i18n="btn_delete_group">Видалити групу</button>
-                <button id="btn-save-group" class="active" data-i18n="btn_save">Зберегти</button>
-                <button id="btn-cancel-group" data-i18n="btn_cancel">Скасувати</button>
+                <button id="btn-save-group" data-modal-submit class="active" data-i18n="btn_save">Зберегти</button>
+                <button id="btn-cancel-group" data-modal-cancel data-i18n="btn_cancel">Скасувати</button>
             </div>
         </div>
     </div>
@@ -258,8 +258,8 @@
                 <input type="text" id="tab-rename-input" />
             </div>
             <div class="modal-actions">
-                <button id="btn-save-tab-rename" class="active" data-i18n="btn_save">Зберегти</button>
-                <button id="btn-cancel-tab-rename" data-i18n="btn_cancel">Скасувати</button>
+                <button id="btn-save-tab-rename" data-modal-submit class="active" data-i18n="btn_save">Зберегти</button>
+                <button id="btn-cancel-tab-rename" data-modal-cancel data-i18n="btn_cancel">Скасувати</button>
             </div>
         </div>
     </div>
@@ -273,8 +273,8 @@
                 <span id="err-goto-line" class="validation-error hidden"></span>
             </div>
             <div class="modal-actions">
-                <button id="btn-submit-goto" class="active" data-i18n="btn_goto">Перейти</button>
-                <button id="btn-cancel-goto" data-i18n="btn_cancel">Скасувати</button>
+                <button id="btn-submit-goto" data-modal-submit class="active" data-i18n="btn_goto">Перейти</button>
+                <button id="btn-cancel-goto" data-modal-cancel data-i18n="btn_cancel">Скасувати</button>
             </div>
         </div>
     </div>
@@ -293,7 +293,7 @@
                 <div class="settings-panels help-panels" id="help-panels"></div>
             </div>
             <div class="modal-actions">
-                <button type="button" id="btn-close-help" class="btn-primary" data-i18n="btn_close">Закрити</button>
+                <button type="button" id="btn-close-help" data-modal-cancel class="btn-primary" data-i18n="btn_close">Закрити</button>
             </div>
         </div>
     </div>
@@ -575,7 +575,7 @@
             </div>
             <div class="modal-actions">
                 <button id="btn-save-settings" class="active" data-i18n="btn_save">Зберегти</button>
-                <button id="btn-cancel-settings" data-i18n="btn_cancel">Скасувати</button>
+                <button id="btn-cancel-settings" data-modal-cancel data-i18n="btn_cancel">Скасувати</button>
             </div>
         </div>
     </div>
@@ -600,7 +600,7 @@
             </div>
             <div class="form-group">
                 <label class="required" data-i18n="label_ssh_host">Хост (IP / Domain):</label>
-                <input type="text" id="ssh-host" placeholder="192.168.1.100" />
+                <input type="text" id="ssh-host" data-modal-focus placeholder="192.168.1.100" />
                 <span id="err-ssh-host" class="field-error hidden"></span>
             </div>
             <div class="form-group">
@@ -645,8 +645,8 @@
             <span id="err-ssh-connection" class="validation-error hidden"></span>
 
             <div class="modal-actions">
-                <button id="btn-submit-ssh" class="active" data-i18n="btn_connect">Підключитись</button>
-                <button id="btn-cancel-ssh" data-i18n="btn_cancel">Скасувати</button>
+                <button id="btn-submit-ssh" data-modal-submit class="active" data-i18n="btn_connect">Підключитись</button>
+                <button id="btn-cancel-ssh" data-modal-cancel data-i18n="btn_cancel">Скасувати</button>
             </div>
         </div>
     </div>
@@ -676,7 +676,7 @@
             </div>
             <div class="modal-actions">
                 <button id="btn-accept-hostkey" class="active" data-i18n="btn_trust_host">Довіряти і запам'ятати</button>
-                <button id="btn-cancel-hostkey" data-i18n="btn_cancel">Скасувати</button>
+                <button id="btn-cancel-hostkey" data-modal-cancel data-modal-focus data-i18n="btn_cancel">Скасувати</button>
             </div>
         </div>
     </div>
@@ -702,7 +702,7 @@
             <div class="modal-actions">
                 <button id="btn-browse-up" data-i18n="ssh_browse_up">Вгору (..)</button>
                 <button id="btn-browse-open" class="active" data-i18n="ssh_browse_open_selected">Відкрити вибране</button>
-                <button id="btn-browse-cancel" data-i18n="ssh_browse_cancel">Скасувати</button>
+                <button id="btn-browse-cancel" data-modal-cancel data-i18n="ssh_browse_cancel">Скасувати</button>
             </div>
         </div>
     </div>
@@ -710,7 +710,7 @@
     <script type="module" src="/src/main.ts"></script>
     <!-- Help overlay -->
     <div id="help-overlay" class="modal hidden">
-        <div class="modal-card help-card">
+        <div class="modal-content help-card">
             <h3 data-i18n="help_title">Гарячі клавиші</h3>
             <table class="help-table"><tbody>
                 <tr><td><kbd>/</kbd></td><td data-i18n="hk_search">Фокус на пошук</td></tr>
@@ -725,10 +725,10 @@
                 <tr><td><kbd>Ctrl+O</kbd> / <kbd>Ctrl+R</kbd> / <kbd>Ctrl+G</kbd></td><td data-i18n="hk_openrecentgoto">Відкрити / Останні / До рядка</td></tr>
                 <tr><td><kbd>Ctrl+Shift+T</kbd></td><td data-i18n="hk_reopen">Повернути закриту вкладку</td></tr>
                 <tr><td><kbd>Alt+1..9</kbd></td><td data-i18n="hk_tabs">Перемкнути вкладку</td></tr>
-                <tr><td><kbd>?</kbd> / <kbd>F1</kbd></td><td data-i18n="hk_help">Ця довідка</td></tr>
+                <tr><td><kbd>?</kbd></td><td data-i18n="hk_help">Ця довідка</td></tr>
                 <tr><td><kbd>Esc</kbd></td><td data-i18n="hk_esc">Закрити діалог / зняти фокус</td></tr>
             </tbody></table>
-            <div class="modal-actions"><button id="btn-close-help" data-i18n="btn_close">Закрити</button></div>
+            <div class="modal-actions"><button id="btn-close-hotkeys" data-modal-cancel data-i18n="btn_close">Закрити</button></div>
         </div>
     </div>
 
