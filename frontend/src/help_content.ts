@@ -425,11 +425,11 @@ export const HELP_SECTIONS: HelpSection[] = [
         title: { uk: 'Пресети', en: 'Presets' },
         body: {
           uk: [
-            'Зберігає поточний набір розширених фільтрів під ім’ям у localStorage браузера/webview.',
+            'Зберігає поточний набір розширених фільтрів під ім’ям. Список спільний із термінальною версією (gofle).',
             'Завантаження пресета застосовує збережені значення й перезапускає пошук.',
           ],
           en: [
-            'Saves the current advanced-filter set under a name in localStorage.',
+            'Saves the current advanced-filter set under a name. The list is shared with the terminal version (gofle).',
             'Loading a preset applies saved values and re-runs search.',
           ],
         },

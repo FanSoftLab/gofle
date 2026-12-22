@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { splitStoredTime, joinBackendTime, escapeAttr } from '../src/search_advanced';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { splitStoredTime, joinBackendTime, escapeAttr, stateToPreset, presetToState, migrateLegacyPresets, type AdvFilterState } from '../src/search_advanced';
 
 describe('splitStoredTime', () => {
   it('returns empty parts for empty string', () => {
@@ -102,5 +102,46 @@ describe('escapeAttr', () => {
 
   it('leaves safe text unchanged', () => {
     expect(escapeAttr('plain text 123')).toBe('plain text 123');
+  });
+});
+
+describe('search presets', () => {
+  const state: AdvFilterState = {
+    nearbyQuery: 'timeout', nearbyMode: 'before', nearbyWindow: 7, levels: ['ERROR'],
+    exclude: ['debug'], excludeRegex: true, timeFrom: '2026-12-01 00:00:00', timeTo: '',
+    timeRequire: true, rangeMode: 'last_n', lastN: 300, lineStart: 0, lineEnd: 0, topMode: true,
+  };
+
+  it('restores every filter', () => {
+    expect(presetToState(stateToPreset('p', state))).toEqual(state);
+  });
+
+  it('keeps the line range of a CLI preset', () => {
+    const s = presetToState({ name: 'cli', line_start: 10, line_end: 20 });
+    expect(s).toMatchObject({ rangeMode: 'lines', lineStart: 10, lineEnd: 20, levels: [], exclude: [] });
+    expect(stateToPreset('cli', s)).toMatchObject({ line_start: 10, line_end: 20, range_mode: '' });
+  });
+
+  describe('migration', () => {
+    afterEach(() => { vi.unstubAllGlobals(); });
+    const stub = () => {
+      const removeItem = vi.fn();
+      vi.stubGlobal('localStorage', { getItem: () => '[{"name":"a"}]', removeItem });
+      return removeItem;
+    };
+
+    it('removes the old list after it is saved', async () => {
+      const removeItem = stub();
+      const api = { MigrateSearchPresets: vi.fn().mockResolvedValue(undefined) };
+      await migrateLegacyPresets(api);
+      expect(api.MigrateSearchPresets).toHaveBeenCalledWith('[{"name":"a"}]');
+      expect(removeItem).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the old list if saving fails', async () => {
+      const removeItem = stub();
+      await expect(migrateLegacyPresets({ MigrateSearchPresets: vi.fn().mockRejectedValue(new Error('x')) })).rejects.toThrow('x');
+      expect(removeItem).not.toHaveBeenCalled();
+    });
   });
 });

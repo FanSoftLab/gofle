@@ -116,7 +116,7 @@ Primary query ──► parallel index scan ──► Secondary AND (same line)
 | **Range** | Whole file, from/to cursor, or line numbers | Uses `SearchRange`, scans less |
 | **Context** | ±K lines around each visible match | Rendered in-row; list length unchanged |
 | **Top** | Count duplicate match texts | Batches of 200; scans at most 20 000 matches |
-| **Presets** | Named snapshots of advanced filters | The desktop app and the CLI keep separate lists |
+| **Presets** | Named snapshots of advanced filters | Shared by the desktop app and the CLI (`search_presets.json`) |
 
 Defaults (context lines, nearby mode and window, exclude-as-regex, timestamp
 requirement, Top limit, highlight toggles) are in **Settings → Search**. Empty
@@ -146,7 +146,7 @@ trust it is rejected as a possible MITM.
 
 `gofle_cli` opens local, `ssh://` and `ftp://` logs in a terminal viewer built
 with Bubbletea, or dumps a remote file to stdout. It shares recent files,
-settings and the saved session with the GUI.
+search presets, settings and the saved session with the GUI.
 
 <div align="center">
 <img src="assets/gofle-2.png" alt="gofle_cli terminal viewer with search results" width="100%">
@@ -176,7 +176,7 @@ never reach shell history or the process list.
 | `gofle_cli recent open <n>` | Reopen entry `<n>`. |
 | `gofle_cli recent clear` | Clear the recent list. |
 | `gofle_cli presets` / `list` | List search presets. |
-| `gofle_cli presets import <file.json>` | Import presets from an export or from desktop presets. |
+| `gofle_cli presets import <file.json>` | Import presets from an export. |
 | `gofle_cli presets export [file.json]` | Export presets to stdout or a file. |
 | `gofle_cli session show` | List tabs in the saved session. |
 | `gofle_cli session restore` | Open the saved session with all its tabs. |
@@ -256,7 +256,7 @@ Root targets (`gofle_cli <file>`, `gofle_cli ssh://…`) always open the viewer.
 | `settings.json` | Theme, language, view and search defaults, window geometry |
 | `recent.json` | Recent local / SSH / FTP files (credentials encrypted) |
 | `saved_session.json` | Open tabs and groups, when "save tabs on exit" is on |
-| `search_presets.json` | Advanced-search presets of the CLI |
+| `search_presets.json` | Search presets (desktop app and CLI) |
 | `known_hosts`, `ftp_certs` | Trusted SSH host keys and FTPS certificates |
 | `gofle.log` | Application log |
 

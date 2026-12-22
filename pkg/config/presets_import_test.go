@@ -78,9 +78,54 @@ func TestImportGUIPresetsDesktopFormat(t *testing.T) {
 		TimeFrom:        "2026-12-01 00:00:00",
 		TimeTo:          "2026-12-02 23:59:59",
 		TimeRequire:     true,
+		RangeMode:       "last_n",
+		LastN:           5000,
 	}}
 	if got := c.GetSearchPresets(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("presets = %+v\nwant %+v", got, want)
+	}
+}
+
+func TestMergeGUIPresetsKeepsExisting(t *testing.T) {
+	c := NewTestConfig(t)
+	if err := c.AddSearchPreset(SearchPreset{Name: "Errors", Query: "ERROR"}); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := []byte(`[{"name":"errors","filter":{"levels":["ERROR"],"exclude":[],"rangeMode":"all","lastN":5000}},
+	  {"name":"empty","filter":{"levels":[],"exclude":[]}}]`)
+
+	for range 2 { // the second run must change nothing
+		if err := c.MergeGUIPresets(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []SearchPreset{
+		{Name: "Errors", Query: "ERROR"},
+		{Name: "errors (2)", Levels: []string{"ERROR"}},
+		{Name: "empty"},
+	}
+	if got := c.GetSearchPresets(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("presets = %+v\nwant %+v", got, want)
+	}
+}
+
+func TestDamagedPresetsFileIsNotOverwritten(t *testing.T) {
+	c := NewTestConfig(t)
+	path := filepath.Join(c.configDir, "search_presets.json")
+	const damaged = `[{"name":"a"`
+	if err := os.WriteFile(path, []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if c.AddSearchPreset(SearchPreset{Name: "x"}) == nil || c.RemoveSearchPreset("a") == nil ||
+		c.MergeGUIPresets([]byte(`[]`)) == nil {
+		t.Fatal("want an error for a damaged presets file")
+	}
+
+	if data, err := os.ReadFile(path); err != nil || string(data) != damaged {
+		t.Fatalf("file = %q, %v; want it unchanged", data, err)
 	}
 }
 

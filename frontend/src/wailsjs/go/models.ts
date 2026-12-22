@@ -211,6 +211,57 @@ export namespace config {
 	    }
 	}
 
+	export class SearchPreset {
+	    name: string;
+	    exclude_patterns?: string[];
+	    exclude_is_regex?: boolean;
+	    nearby_query?: string;
+	    nearby_mode?: string;
+	    nearby_window?: number;
+	    levels?: string[];
+	    time_from?: string;
+	    time_to?: string;
+	    time_require_stamp?: boolean;
+	    line_start?: number;
+	    line_end?: number;
+	    ctx_before?: number;
+	    ctx_after?: number;
+	    query?: string;
+	    secondary_query?: string;
+	    is_regex?: boolean;
+	    case_sensitive?: boolean;
+	    invert_match?: boolean;
+	    range_mode?: string;
+	    last_n?: number;
+	    top_mode?: boolean;
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.exclude_patterns = source["exclude_patterns"];
+	        this.exclude_is_regex = source["exclude_is_regex"];
+	        this.nearby_query = source["nearby_query"];
+	        this.nearby_mode = source["nearby_mode"];
+	        this.nearby_window = source["nearby_window"];
+	        this.levels = source["levels"];
+	        this.time_from = source["time_from"];
+	        this.time_to = source["time_to"];
+	        this.time_require_stamp = source["time_require_stamp"];
+	        this.line_start = source["line_start"];
+	        this.line_end = source["line_end"];
+	        this.ctx_before = source["ctx_before"];
+	        this.ctx_after = source["ctx_after"];
+	        this.query = source["query"];
+	        this.secondary_query = source["secondary_query"];
+	        this.is_regex = source["is_regex"];
+	        this.case_sensitive = source["case_sensitive"];
+	        this.invert_match = source["invert_match"];
+	        this.range_mode = source["range_mode"];
+	        this.last_n = source["last_n"];
+	        this.top_mode = source["top_mode"];
+	    }
+	}
+
 	export class SavedTopEntry {
 	    type: string;
 	    id: string;

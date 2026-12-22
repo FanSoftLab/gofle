@@ -25,7 +25,7 @@ CLI use the same files. Close both before you edit a file by hand.
 | `recent.json` | Recent local, SSH and FTP logs | Username, password, key passphrase |
 | `saved_session.json` | Open tabs and groups, when "Remember open tabs" is on | Username, password, key passphrase |
 | `history.json` | Search field history | None |
-| `search_presets.json` | Filter presets of the CLI | None |
+| `search_presets.json` | Search presets | None |
 | `known_hosts` | Trusted SSH host keys, OpenSSH format | None |
 | `ftp_certs` | Trusted FTPS certificates, `host:port <sha256>` per line | None |
 | `secret.key` | Master key for stored credentials, when no OS credential store is available | Is the key (0600) |
@@ -153,8 +153,8 @@ Entries by input field, newest first:
 
 ## search_presets.json
 
-Presets saved in the CLI viewer or imported with `gofle presets import`. The desktop app
-keeps its own presets in the storage of its window, not in this file.
+Presets of the desktop app and the CLI viewer. If the file is damaged, GoFLE reports an
+error and does not overwrite it.
 
 ```json
 [
@@ -181,7 +181,10 @@ keeps its own presets in the storage of its window, not in this file.
 | `time_from`, `time_to` | string | RFC 3339 or `YYYY-MM-DD HH:MM:SS` |
 | `time_require_stamp` | bool | Drop lines without a recognized timestamp |
 | `line_start`, `line_end` | int | Line range, 0-based; `line_end` is not included |
-| `ctx_before`, `ctx_after` | int | Context lines |
+| `ctx_before`, `ctx_after` | int | Context lines, used by the CLI only |
+| `range_mode` | string | `from_cursor`, or `last_n` for the last `last_n` lines. Replaces `line_start` and `line_end` |
+| `last_n` | int | Number of lines for `last_n` |
+| `top_mode` | bool | Show the Top panel, desktop app only |
 
 All fields except `name` are optional.
 

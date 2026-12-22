@@ -198,6 +198,17 @@ The fields are described in [Config Files](../configuration/config-files.md).
 
 ---
 
+## Search Presets
+
+| Method | Description |
+|--------|-------------|
+| `GetSearchPresets() ([]config.SearchPreset, error)` | All presets, shared with the CLI |
+| `SaveSearchPreset(p config.SearchPreset) error` | Add a preset, or replace the one with the same name |
+| `RemoveSearchPreset(name string) error` | Delete a preset |
+| `MigrateSearchPresets(raw string) error` | Add presets of older versions from `localStorage`; never replaces one |
+
+---
+
 ## Input History
 
 | Method | Description |

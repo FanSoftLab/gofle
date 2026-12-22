@@ -92,6 +92,28 @@ func TestHostTrustOnOpenPinsKey(t *testing.T) {
 	}
 }
 
+// A desktop preset has no search text and may have a relative range.
+func TestApplyDesktopPreset(t *testing.T) {
+	m := newTestModel(t, []string{"a", "b", "c", "d", "e"})
+	m.query, m.secondaryQuery = "keep", "too"
+	m.searchOpts.IsRegex = true
+
+	m.applyPreset(config.SearchPreset{Name: "p", Levels: []string{"ERROR"}, RangeMode: "last_n", LastN: 2})
+
+	if m.query != "keep" || m.secondaryQuery != "too" || !m.searchOpts.IsRegex {
+		t.Errorf("search changed: %q, %q, regex %v", m.query, m.secondaryQuery, m.searchOpts.IsRegex)
+	}
+	if m.advLineStart != 3 || m.advLineEnd != 0 || len(m.advLevels) != 1 {
+		t.Errorf("range = %d-%d, levels = %v; want 3-0, [ERROR]", m.advLineStart, m.advLineEnd, m.advLevels)
+	}
+
+	m.top = 1
+	m.applyPreset(config.SearchPreset{Name: "p", RangeMode: "from_cursor"})
+	if m.advLineStart != 1 {
+		t.Errorf("from_cursor start = %d, want 1", m.advLineStart)
+	}
+}
+
 // Preset names can come from `gofle presets import`.
 func TestPresetListSanitizesNames(t *testing.T) {
 	m := newTestModel(t, []string{"x"})

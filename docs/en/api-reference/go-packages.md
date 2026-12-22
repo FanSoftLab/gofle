@@ -160,7 +160,7 @@ func (c *AppConfig) FlushSave() error
 | Recent files | `GetRecentFiles`, `AddRecentFile`, `RemoveRecentFile`, `ClearRecentFiles` |
 | Session | `GetSavedSession`, `SaveSession`, `ClearSavedSession` |
 | Input history | `GetInputHistory`, `AddInputHistory`, `RemoveInputHistoryItem`, `ClearInputHistory`, `SetMaxHistorySize` |
-| Search presets (CLI) | `GetSearchPresets`, `AddSearchPreset`, `RemoveSearchPreset`, `ImportGUIPresets` |
+| Search presets | `LoadSearchPresets`, `GetSearchPresets`, `AddSearchPreset`, `RemoveSearchPreset`, `ImportGUIPresets`, `MergeGUIPresets` |
 | Credentials | `EncryptSecret`, `DecryptSecret`, `ForgetStoredPasswords` |
 | Trust stores | `KnownHostsPath`, `FTPCertsPath` |
 

@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **One list of search presets.** The desktop app now keeps presets in
+  `search_presets.json`, as the CLI does. Presets of older versions are moved
+  there at the first start. Saving under a taken name asks before replacing.
 - **Any readable log can be opened,** for example from `/opt` or `/mnt`. Before,
   only the home, current, temporary and `/var/log` directories worked.
   Directories, devices and pipes are refused.
@@ -107,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Opening one file twice at the same moment created two tabs.**
 - **`gofle presets import` lost most filters of desktop presets.** Only the name
   and the levels were kept.
+- **A damaged `search_presets.json` was overwritten** when a preset was saved.
+  GoFLE now reports an error and keeps the file.
 - **Highlighting of the second, Nearby and exclude patterns** could break the
   line when the pattern matched HTML markup such as `span` or `amp`.
 

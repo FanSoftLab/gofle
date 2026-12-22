@@ -704,7 +704,29 @@ func (m model) currentPreset(name string) config.SearchPreset {
 	}
 }
 
-// applyPreset loads a preset into model state (search + advanced).
+// presetRange returns the line range of a preset, resolving a relative range
+// against the open log.
+func (m model) presetRange(p config.SearchPreset) (start, end int64) {
+	switch p.RangeMode {
+	case "last_n":
+		return max(m.idx.TotalLines()-p.LastN, 0), 0
+	case "from_cursor":
+		if !m.onlyMatches {
+			return max(m.top, 0), 0
+		}
+		// In results-only mode top is an index into matches.
+		if m.top >= 0 && m.top < int64(len(m.matches)) {
+			return m.matches[m.top], 0
+		}
+
+		return 0, 0
+	default:
+		return p.LineStart, p.LineEnd
+	}
+}
+
+// applyPreset loads a preset into model state (search + advanced). A preset
+// without a search text, such as one from the desktop app, keeps the current search.
 func (m *model) applyPreset(p config.SearchPreset) {
 	m.advExclude = append([]string(nil), p.ExcludePatterns...)
 	m.advExcludeRegex = p.ExcludeIsRegex
@@ -715,10 +737,12 @@ func (m *model) applyPreset(p config.SearchPreset) {
 	m.advTimeFrom = p.TimeFrom
 	m.advTimeTo = p.TimeTo
 	m.advTimeRequire = p.TimeRequire
-	m.advLineStart = p.LineStart
-	m.advLineEnd = p.LineEnd
+	m.advLineStart, m.advLineEnd = m.presetRange(p)
 	m.advCtxBefore = p.CtxBefore
 	m.advCtxAfter = p.CtxAfter
+	if p.Query == "" && p.SecondaryQuery == "" {
+		return
+	}
 	if p.Query != "" {
 		m.query = p.Query
 		m.searchInput.SetValue(p.Query)

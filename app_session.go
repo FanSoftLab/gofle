@@ -100,6 +100,32 @@ func (a *App) SetMaxHistorySize(size int) error {
 	return a.cfg.SetMaxHistorySize(size)
 }
 
+// GetSearchPresets returns the search presets, shared with the CLI.
+func (a *App) GetSearchPresets() ([]config.SearchPreset, error) {
+	presets, err := a.cfg.LoadSearchPresets()
+	if presets == nil {
+		presets = []config.SearchPreset{} // null would break the frontend
+	}
+
+	return presets, err
+}
+
+// SaveSearchPreset adds a preset or replaces the one with the same name.
+func (a *App) SaveSearchPreset(p config.SearchPreset) error {
+	return a.cfg.AddSearchPreset(p)
+}
+
+// RemoveSearchPreset deletes a preset by name.
+func (a *App) RemoveSearchPreset(name string) error {
+	return a.cfg.RemoveSearchPreset(name)
+}
+
+// MigrateSearchPresets moves the presets that older versions kept in
+// localStorage (raw is that JSON) into the shared list. It never replaces a preset.
+func (a *App) MigrateSearchPresets(raw string) error {
+	return a.cfg.MergeGUIPresets([]byte(raw))
+}
+
 // GetSavedSession returns the persisted tab-bar structure for restore on start.
 func (a *App) GetSavedSession() (config.SavedSession, error) {
 	s := a.cfg.GetSavedSession()

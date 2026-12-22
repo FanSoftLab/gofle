@@ -16,6 +16,7 @@
   "adv_nearby_window": "Window (lines)",
   "adv_preset_empty": "No presets",
   "adv_preset_name": "Preset name",
+  "adv_preset_replace": "Replace the preset \"{name}\"?",
   "adv_preset_save": "Save",
   "adv_presets": "Presets",
   "adv_range": "Range",

@@ -140,7 +140,7 @@ Opens TUI with tabs: Local, SSH, FTP. Navigate with arrows, `Enter` to open.
 
 ## `gofle presets` / `gofle list`
 
-List the search presets of the CLI.
+List the search presets, shared with the desktop app.
 
 ```bash
 gofle presets
@@ -158,7 +158,7 @@ Output:
 
 | Command | Description |
 |---------|-------------|
-| `gofle presets import <file.json>` | Import presets from an exported file or from desktop app presets. |
+| `gofle presets import <file.json>` | Import presets from an exported file. |
 | `gofle presets export [file.json]` | Export presets to stdout or file. |
 
 **Import/Export Format**: See [Search Presets](../user-guide/search-presets.md#cli-preset-management).

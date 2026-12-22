@@ -79,8 +79,9 @@ Where terms overlap, the later one wins.
 `toFilterMap(totalLines)` builds the filter object for `SearchLinesAdvanced`.
 `hasAdvanced()` tells if any filter is set.
 
-Presets are stored in the `localStorage` key `gofle.searchPresets`. They are separate from
-the CLI presets in `search_presets.json`.
+Presets are shared with the CLI. `stateToPreset` and `presetToState` convert between the
+filter state and `config.SearchPreset`. `migrateLegacyPresets` moves presets of older
+versions out of `localStorage`.
 
 ### `SettingsManager`
 

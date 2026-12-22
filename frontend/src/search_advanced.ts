@@ -1,5 +1,8 @@
 import { t } from './i18n';
 import { getPrefs } from './settings_manager';
+import { showConfirm } from './confirm_dialog';
+import { showToast } from './toast';
+import type { config } from './wailsjs/go/models';
 
 export type AdvFilterState = {
   nearbyQuery: string;
@@ -11,8 +14,11 @@ export type AdvFilterState = {
   timeFrom: string;
   timeTo: string;
   timeRequire: boolean;
-  rangeMode: 'all' | 'from_cursor' | 'last_n';
+  /** 'lines' comes only from a preset saved in the CLI. */
+  rangeMode: 'all' | 'from_cursor' | 'last_n' | 'lines';
   lastN: number;
+  lineStart: number;
+  lineEnd: number;
   topMode: boolean;
 };
 
@@ -30,6 +36,8 @@ const defaultState = (): AdvFilterState => {
     timeRequire: !!p.timeRequireStamp,
     rangeMode: 'all',
     lastN: 5000,
+    lineStart: 0,
+    lineEnd: 0,
     topMode: false,
   };
 };
@@ -84,6 +92,63 @@ export function joinBackendTime(date: string, hh: string, mm: string, endOfDay: 
   return `${date} ${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}:00`;
 }
 
+/** localStorage key where versions before the shared list kept presets. */
+const LEGACY_PRESETS_KEY = 'gofle.searchPresets';
+
+/** Search presets are shared with the CLI, so they use its field names. */
+export function stateToPreset(name: string, s: AdvFilterState): config.SearchPreset {
+  return {
+    name,
+    exclude_patterns: s.exclude,
+    exclude_is_regex: s.excludeRegex,
+    nearby_query: s.nearbyQuery,
+    nearby_mode: s.nearbyMode,
+    nearby_window: s.nearbyWindow,
+    levels: s.levels,
+    time_from: s.timeFrom,
+    time_to: s.timeTo,
+    time_require_stamp: s.timeRequire,
+    range_mode: s.rangeMode === 'from_cursor' || s.rangeMode === 'last_n' ? s.rangeMode : '',
+    last_n: s.rangeMode === 'last_n' ? s.lastN : 0,
+    line_start: s.rangeMode === 'lines' ? s.lineStart : 0,
+    line_end: s.rangeMode === 'lines' ? s.lineEnd : 0,
+    top_mode: s.topMode,
+  };
+}
+
+export function presetToState(p: config.SearchPreset): AdvFilterState {
+  const d = defaultState();
+  let rangeMode: AdvFilterState['rangeMode'] = 'all';
+  if (p.range_mode === 'from_cursor' || p.range_mode === 'last_n') rangeMode = p.range_mode;
+  else if (p.line_start || p.line_end) rangeMode = 'lines';
+  return {
+    nearbyQuery: p.nearby_query || '',
+    nearbyMode: (p.nearby_mode as AdvFilterState['nearbyMode']) || d.nearbyMode,
+    nearbyWindow: p.nearby_window || d.nearbyWindow,
+    levels: [...(p.levels || [])],
+    exclude: [...(p.exclude_patterns || [])],
+    excludeRegex: !!p.exclude_is_regex,
+    timeFrom: p.time_from || '',
+    timeTo: p.time_to || '',
+    timeRequire: !!p.time_require_stamp,
+    rangeMode,
+    lastN: p.last_n || d.lastN,
+    lineStart: p.line_start || 0,
+    lineEnd: p.line_end || 0,
+    topMode: !!p.top_mode,
+  };
+}
+
+/** Moves presets of older versions into the shared list. Safe to repeat. */
+export async function migrateLegacyPresets(api: any): Promise<void> {
+  const raw = localStorage.getItem(LEGACY_PRESETS_KEY);
+  if (!raw || !api?.MigrateSearchPresets) return;
+  await api.MigrateSearchPresets(raw);
+  localStorage.removeItem(LEGACY_PRESETS_KEY);
+}
+
+const errText = (err: unknown): string => String((err as any)?.message ?? err);
+
 export class AdvancedSearchBar {
   state: AdvFilterState = defaultState();
   private panel: HTMLElement;
@@ -91,7 +156,13 @@ export class AdvancedSearchBar {
   private onChange: () => void;
   private getCursorLine: () => number;
 
-  constructor(onChange: () => void, getCursorLine: () => number) {
+  constructor(
+    onChange: () => void,
+    getCursorLine: () => number,
+    private getApi: () => any,
+    /** Applies the search text and options of a preset that has them. */
+    private applyQuery: (p: config.SearchPreset) => void,
+  ) {
     this.onChange = onChange;
     this.getCursorLine = getCursorLine;
 
@@ -124,7 +195,7 @@ export class AdvancedSearchBar {
       'btn-adv-exclude': () => this.togglePanel('exclude', () => this.renderExclude()),
       'btn-adv-range': () => this.togglePanel('range', () => this.renderRange()),
       'btn-adv-top': () => this.toggleTop(),
-      'btn-adv-presets': () => this.togglePanel('presets', () => this.renderPresets()),
+      'btn-adv-presets': () => this.togglePanel('presets', () => { void this.renderPresets(); }),
     };
     Object.entries(map).forEach(([id, fn]) => {
       const el = document.getElementById(id);
@@ -377,6 +448,7 @@ export class AdvancedSearchBar {
           <button type="button" class="search-opt-btn ${this.state.rangeMode === 'all' ? 'active' : ''}" data-range="all">${t('adv_range_all')}</button>
           <button type="button" class="search-opt-btn ${this.state.rangeMode === 'from_cursor' ? 'active' : ''}" data-range="from_cursor">${t('adv_range_from_cursor')}</button>
           <button type="button" class="search-opt-btn ${this.state.rangeMode === 'last_n' ? 'active' : ''}" data-range="last_n">${t('adv_range_last_n')}</button>
+          ${this.state.rangeMode === 'lines' ? `<button type="button" class="search-opt-btn active" data-range="lines">${t('adv_range_lines')}: ${this.state.lineStart + 1}–${this.state.lineEnd || '…'}</button>` : ''}
         </div>
         <div class="adv-field" id="adv-range-n-wrap" style="${this.state.rangeMode === 'last_n' ? '' : 'display:none'}">
           <span class="adv-label">${t('adv_range_last_n_label')}</span>
@@ -410,10 +482,23 @@ export class AdvancedSearchBar {
     this.onChange();
   }
 
-  private renderPresets() {
-    const raw = localStorage.getItem('gofle.searchPresets') || '[]';
-    let presets: any[] = [];
-    try { presets = JSON.parse(raw); } catch { presets = []; }
+  private async renderPresets() {
+    const api = this.getApi();
+    let presets: config.SearchPreset[] = [];
+    this.panel.innerHTML = '';
+    try {
+      await migrateLegacyPresets(api);
+    } catch (err) {
+      console.error('Preset migration failed:', err);
+    }
+    try {
+      presets = (await api?.GetSearchPresets?.()) || [];
+    } catch (err) {
+      showToast(errText(err), 'error');
+    }
+    // The user may have switched panels while the list was loading.
+    if (this.activePanel !== 'presets') return;
+
     const list = presets.map((p, i) =>
       `<div class="adv-preset-row">
         <button type="button" class="search-opt-btn adv-preset-load" data-load="${i}">${escapeAttr(p.name || 'preset')}</button>
@@ -432,34 +517,34 @@ export class AdvancedSearchBar {
       </div>`;
     this.panel.querySelectorAll('[data-load]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const i = parseInt((btn as HTMLElement).dataset.load || '0', 10);
-        const p = presets[i];
-        if (p?.filter) {
-          this.state = {
-            ...defaultState(),
-            ...p.filter,
-            rangeMode: (p.filter.rangeMode === 'lines' || p.filter.rangeMode === 'to_cursor') ? 'all' : (p.filter.rangeMode || 'all'),
-            lastN: p.filter.lastN ?? 5000,
-          };
-        }
+        const p = presets[parseInt((btn as HTMLElement).dataset.load || '0', 10)];
+        if (!p) return;
+        this.state = presetToState(p);
+        if (p.query || p.secondary_query) this.applyQuery(p);
         this.closePanel();
-        this.syncChipActive();
         this.onChange();
       });
     });
+    const change = async (fn: () => Promise<void>) => {
+      try {
+        await fn();
+      } catch (err) {
+        showToast(errText(err), 'error');
+      }
+      if (this.activePanel === 'presets') await this.renderPresets();
+    };
     this.panel.querySelectorAll('[data-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const i = parseInt((btn as HTMLElement).dataset.del || '0', 10);
-        presets.splice(i, 1);
-        localStorage.setItem('gofle.searchPresets', JSON.stringify(presets));
-        this.renderPresets();
+        const p = presets[parseInt((btn as HTMLElement).dataset.del || '0', 10)];
+        if (p) void change(() => api.RemoveSearchPreset(p.name));
       });
     });
-    document.getElementById('adv-preset-save')?.addEventListener('click', () => {
+    document.getElementById('adv-preset-save')?.addEventListener('click', async () => {
       const name = (document.getElementById('adv-preset-name') as HTMLInputElement).value.trim() || 'preset';
-      presets.push({ name, filter: { ...this.state } });
-      localStorage.setItem('gofle.searchPresets', JSON.stringify(presets));
-      this.renderPresets();
+      const preset = stateToPreset(name, this.state);
+      const taken = presets.some((p) => p.name.toLowerCase() === name.toLowerCase());
+      if (taken && !(await showConfirm(t('adv_preset_replace', { name }), { ok: t('btn_ok'), cancel: t('btn_cancel') }))) return;
+      void change(() => api.SaveSearchPreset(preset));
     });
   }
 
@@ -484,6 +569,9 @@ export class AdvancedSearchBar {
     } else if (s.rangeMode === 'last_n') {
       const n = Math.max(1, s.lastN || 5000);
       lineStart = Math.max(0, totalLines - n);
+    } else if (s.rangeMode === 'lines') {
+      lineStart = s.lineStart;
+      lineEnd = s.lineEnd;
     }
     const prefs = getPrefs() as any;
     return {

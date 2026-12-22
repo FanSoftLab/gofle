@@ -7,6 +7,7 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/rand"
 	"encoding/hex"
@@ -1589,23 +1590,45 @@ type SearchPreset struct {
 	IsRegex         bool     `json:"is_regex,omitempty"`
 	CaseSensitive   bool     `json:"case_sensitive,omitempty"`
 	InvertMatch     bool     `json:"invert_match,omitempty"`
+	// RangeMode is "from_cursor" or "last_n" (the last LastN lines). It is
+	// resolved to lines when the preset is loaded and wins over LineStart/LineEnd.
+	RangeMode string `json:"range_mode,omitempty"`
+	LastN     int64  `json:"last_n,omitempty"`
+	// TopMode shows the Top panel; the CLI ignores it.
+	TopMode bool `json:"top_mode,omitempty"`
 }
 
-// GetSearchPresets loads search_presets.json from the config directory.
-func (c *AppConfig) GetSearchPresets() []SearchPreset {
+// LoadSearchPresets reads search_presets.json from the config directory. A
+// missing file is an empty list.
+func (c *AppConfig) LoadSearchPresets() ([]SearchPreset, error) {
 	if c == nil {
-		return nil
+		return nil, errors.New("nil config")
 	}
-	path := filepath.Join(c.configDir, searchPresetsFile)
-	data, err := os.ReadFile(path) //nolint:gosec // configDir is controlled
+
+	data, err := os.ReadFile(filepath.Join(c.configDir, searchPresetsFile)) //nolint:gosec // configDir is controlled
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("%s: %w", searchPresetsFile, err)
 	}
+
 	var presets []SearchPreset
 	if err := json.Unmarshal(data, &presets); err != nil {
-		slog.Warn("search presets file is corrupt; ignoring", "file", searchPresetsFile, "err", err)
-		return nil
+		return nil, fmt.Errorf("%s is damaged: %w", searchPresetsFile, err)
 	}
+
+	return presets, nil
+}
+
+// GetSearchPresets is LoadSearchPresets with errors logged instead of returned.
+func (c *AppConfig) GetSearchPresets() []SearchPreset {
+	presets, err := c.LoadSearchPresets()
+	if err != nil {
+		slog.Warn("cannot read search presets", "err", err)
+	}
+
 	return presets
 }
 
@@ -1619,7 +1642,10 @@ func (c *AppConfig) AddSearchPreset(p SearchPreset) error {
 	}
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
-	presets := c.GetSearchPresets()
+	presets, err := c.LoadSearchPresets()
+	if err != nil {
+		return err // saving would overwrite the unreadable list
+	}
 	found := false
 	for i := range presets {
 		if strings.EqualFold(presets[i].Name, p.Name) {
@@ -1641,7 +1667,10 @@ func (c *AppConfig) RemoveSearchPreset(name string) error {
 	}
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
-	presets := c.GetSearchPresets()
+	presets, err := c.LoadSearchPresets()
+	if err != nil {
+		return err // saving would overwrite the unreadable list
+	}
 	filtered := presets[:0]
 	for _, p := range presets {
 		if !strings.EqualFold(p.Name, name) {
@@ -1674,33 +1703,73 @@ func (c *AppConfig) persistSearchPresets(presets []SearchPreset) error {
 //
 //	[{"name":"…","filter":{"exclude":[…],"nearbyQuery":"…",…}}]
 //
-// Unknown fields are ignored, as are rangeMode, lastN and topMode, which a
-// SearchPreset cannot hold. Existing presets with the same name are replaced.
+// Unknown fields are ignored. Existing presets with the same name are replaced.
 func (c *AppConfig) ImportGUIPresets(raw []byte) (int, error) {
-	if c == nil {
-		return 0, fmt.Errorf("nil config")
+	presets, err := parseGUIPresets(raw)
+	if err != nil {
+		return 0, err
 	}
+
+	for i, p := range presets {
+		if err := c.AddSearchPreset(p); err != nil {
+			return i, err
+		}
+	}
+
+	return len(presets), nil
+}
+
+// MergeGUIPresets adds presets in the formats of ImportGUIPresets but never
+// replaces one: a different preset with a taken name is added as "name (2)".
+// Merging the same presets again changes nothing.
+func (c *AppConfig) MergeGUIPresets(raw []byte) error {
+	added, err := parseGUIPresets(raw)
+	if err != nil {
+		return err
+	}
+
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+
+	presets, err := c.LoadSearchPresets()
+	if err != nil {
+		return err
+	}
+
+	for _, p := range added {
+		base := p.Name
+		for n := 2; ; n++ {
+			i := slices.IndexFunc(presets, func(q SearchPreset) bool { return strings.EqualFold(q.Name, p.Name) })
+			if i < 0 {
+				presets = append(presets, p)
+				break
+			}
+
+			if samePreset(presets[i], p) {
+				break
+			}
+
+			p.Name = fmt.Sprintf("%s (%d)", base, n)
+		}
+	}
+
+	return c.persistSearchPresets(presets)
+}
+
+// samePreset compares presets as they are stored, so nil and empty lists are equal.
+func samePreset(a, b SearchPreset) bool {
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+
+	return errX == nil && errY == nil && bytes.Equal(x, y)
+}
+
+// parseGUIPresets reads the formats described at ImportGUIPresets.
+func parseGUIPresets(raw []byte) ([]SearchPreset, error) {
 	var items []struct {
 		Name   string `json:"name"`
 		Filter struct {
-			ExcludePatterns []string `json:"exclude_patterns"`
-			ExcludeIsRegex  bool     `json:"exclude_is_regex"`
-			NearbyQuery     string   `json:"nearby_query"`
-			NearbyMode      string   `json:"nearby_mode"`
-			NearbyWindow    int      `json:"nearby_window"`
-			Levels          []string `json:"levels"`
-			TimeFrom        string   `json:"time_from"`
-			TimeTo          string   `json:"time_to"`
-			TimeRequire     bool     `json:"time_require_stamp"`
-			LineStart       int64    `json:"line_start"`
-			LineEnd         int64    `json:"line_end"`
-			CtxBefore       int      `json:"ctx_before"`
-			CtxAfter        int      `json:"ctx_after"`
-			Query           string   `json:"query"`
-			SecondaryQuery  string   `json:"secondary_query"`
-			IsRegex         bool     `json:"is_regex"`
-			CaseSensitive   bool     `json:"case_sensitive"`
-			InvertMatch     bool     `json:"invert_match"`
+			SearchPreset
 
 			// Desktop names; levels is the same in both formats.
 			GUIExclude      []string `json:"exclude"`
@@ -1711,44 +1780,45 @@ func (c *AppConfig) ImportGUIPresets(raw []byte) (int, error) {
 			GUITimeFrom     string   `json:"timeFrom"`
 			GUITimeTo       string   `json:"timeTo"`
 			GUITimeRequire  bool     `json:"timeRequire"`
+			GUIRangeMode    string   `json:"rangeMode"`
+			GUILastN        int64    `json:"lastN"`
+			GUITopMode      bool     `json:"topMode"`
 		} `json:"filter"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return 0, fmt.Errorf("parse GUI presets: %w", err)
+		return nil, fmt.Errorf("parse GUI presets: %w", err)
 	}
-	n := 0
+
+	presets := make([]SearchPreset, 0, len(items))
 	for _, it := range items {
-		name := strings.TrimSpace(it.Name)
-		if name == "" {
-			name = "imported"
+		f := it.Filter
+		p := f.SearchPreset
+		p.Name = cmp.Or(strings.TrimSpace(it.Name), "imported")
+		p.ExcludePatterns = slices.Concat(p.ExcludePatterns, f.GUIExclude)
+		p.ExcludeIsRegex = p.ExcludeIsRegex || f.GUIExcludeRegex
+		p.NearbyQuery = cmp.Or(p.NearbyQuery, f.GUINearbyQuery)
+		p.NearbyMode = cmp.Or(p.NearbyMode, f.GUINearbyMode)
+		p.NearbyWindow = cmp.Or(p.NearbyWindow, f.GUINearbyWindow)
+		p.TimeFrom = cmp.Or(p.TimeFrom, f.GUITimeFrom)
+		p.TimeTo = cmp.Or(p.TimeTo, f.GUITimeTo)
+		p.TimeRequire = p.TimeRequire || f.GUITimeRequire
+		p.TopMode = p.TopMode || f.GUITopMode
+
+		p.RangeMode = cmp.Or(p.RangeMode, f.GUIRangeMode)
+		p.LastN = cmp.Or(p.LastN, f.GUILastN)
+
+		switch p.RangeMode {
+		case "last_n":
+		case "from_cursor":
+			p.LastN = 0
+		default: // "all", and modes that old desktop versions had
+			p.RangeMode, p.LastN = "", 0
 		}
-		p := SearchPreset{
-			Name:            name,
-			ExcludePatterns: slices.Concat(it.Filter.ExcludePatterns, it.Filter.GUIExclude),
-			ExcludeIsRegex:  it.Filter.ExcludeIsRegex || it.Filter.GUIExcludeRegex,
-			NearbyQuery:     cmp.Or(it.Filter.NearbyQuery, it.Filter.GUINearbyQuery),
-			NearbyMode:      cmp.Or(it.Filter.NearbyMode, it.Filter.GUINearbyMode),
-			NearbyWindow:    cmp.Or(it.Filter.NearbyWindow, it.Filter.GUINearbyWindow),
-			Levels:          it.Filter.Levels,
-			TimeFrom:        cmp.Or(it.Filter.TimeFrom, it.Filter.GUITimeFrom),
-			TimeTo:          cmp.Or(it.Filter.TimeTo, it.Filter.GUITimeTo),
-			TimeRequire:     it.Filter.TimeRequire || it.Filter.GUITimeRequire,
-			LineStart:       it.Filter.LineStart,
-			LineEnd:         it.Filter.LineEnd,
-			CtxBefore:       it.Filter.CtxBefore,
-			CtxAfter:        it.Filter.CtxAfter,
-			Query:           it.Filter.Query,
-			SecondaryQuery:  it.Filter.SecondaryQuery,
-			IsRegex:         it.Filter.IsRegex,
-			CaseSensitive:   it.Filter.CaseSensitive,
-			InvertMatch:     it.Filter.InvertMatch,
-		}
-		if err := c.AddSearchPreset(p); err != nil {
-			return n, err
-		}
-		n++
+
+		presets = append(presets, p)
 	}
-	return n, nil
+
+	return presets, nil
 }
 
 // NewTestConfig creates an AppConfig for testing with a temporary directory.

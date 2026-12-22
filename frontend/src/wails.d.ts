@@ -18,6 +18,10 @@ declare global {
                     GetSavedSession(): Promise<any>;
                     SaveSession(session: any): Promise<void>;
                     ClearSavedSession(): Promise<void>;
+                    GetSearchPresets(): Promise<any[]>;
+                    SaveSearchPreset(preset: any): Promise<void>;
+                    RemoveSearchPreset(name: string): Promise<void>;
+                    MigrateSearchPresets(raw: string): Promise<void>;
                     RestoreTab(item: any): Promise<any>;
                     GetLogLines(tabID: string, start: number, count: number): Promise<Array<{ index: number; content: string }>>;
                     SearchLines(tabID: string, query: string, isRegex: boolean, caseSensitive: boolean, invertMatch: boolean, secondaryQuery?: string): Promise<number>;

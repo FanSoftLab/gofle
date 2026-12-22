@@ -67,8 +67,8 @@ Same backend as GUI → identical search, indexing, remote streaming behavior.
 | `gofle recent open <n>` | Reopen recent entry `<n>` in viewer (non-interactive). |
 | `gofle recent clear` | Clear recent list. |
 | `gofle presets` / `list` | List shared search presets. |
-| `gofle presets import <file.json>` | Import GUI localStorage-format presets. |
-| `gofle presets export [file.json]` | Export presets (stdout or file, GUI-compatible JSON). |
+| `gofle presets import <file.json>` | Import presets from an exported file. |
+| `gofle presets export [file.json]` | Export presets as JSON (stdout or file). |
 | `gofle session show` | List tabs in saved session. |
 | `gofle session restore` | Open saved session, auto-load all tabs. |
 | `gofle session clear` | Clear saved session. |

@@ -12,7 +12,7 @@ import { SSHHandler } from './ssh_handler';
 import { InputHistory } from './input_history';
 import { SettingsManager, applyLogFontSize, getPrefs } from './settings_manager';
 import { ContextMenu } from './context_menu';
-import { AdvancedSearchBar } from './search_advanced';
+import { AdvancedSearchBar, migrateLegacyPresets } from './search_advanced';
 import { HelpModal } from './help_modal';
 
 type FileStatsResponse = any;
@@ -186,6 +186,18 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const a = mainScroller.getViewAnchor?.();
                 return a?.index ?? 0;
             } catch { return 0; }
+        },
+        getApi,
+        (p) => {
+            const tab = ctx.activeTabId ? ctx.tabs.get(ctx.activeTabId) : undefined;
+            if (!tab) return;
+            if (p.query) tab.searchQuery = p.query;
+            tab.secondaryQuery = p.secondary_query || '';
+            tab.secondaryMode = 'and'; // the CLI, which saves these presets, has no OR
+            tab.isRegex = !!p.is_regex;
+            tab.caseSensitive = !!p.case_sensitive;
+            tab.invertMatch = !!p.invert_match;
+            ctx.updateUIState();
         },
     );
 
@@ -1665,6 +1677,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     };
     await loadSettings();
+    migrateLegacyPresets(getApi()).catch((err) => console.error('Preset migration failed:', err));
 
     const startupBehavior = (getPrefs().startupBehavior || 'session').toLowerCase();
 

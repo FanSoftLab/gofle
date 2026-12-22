@@ -150,9 +150,8 @@ metrics
 **Save Preset**:
 1. Configure desired filters
 2. Click **Presets** chip
-3. Click **Save**
-4. Enter name
-5. Click **OK**
+3. Enter name
+4. Click **Save**
 
 **Load Preset**:
 1. Click **Presets** chip
@@ -161,7 +160,7 @@ metrics
 
 **Manage**:
 - **Delete**: hover preset, click ×
-- Stored in the window storage of the desktop app. The CLI keeps its own presets in `search_presets.json`
+- Stored in `search_presets.json`, shared with the CLI
 
 ## Expected Result
 

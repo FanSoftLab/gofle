@@ -148,7 +148,7 @@ When `P` opens presets:
 |-----|--------|
 | `↑` / `↓` | Navigate presets |
 | `Enter` | Load preset |
-| `n` | New preset (save current filters) |
+| `s` | Save current search and filters as a preset |
 | `d` | Delete highlighted preset |
 | `Esc` | Close |
 

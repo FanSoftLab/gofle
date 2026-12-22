@@ -19,32 +19,38 @@ Save a combination of advanced search filters (Nearby, Levels, Time, Exclude, Ra
 
 ### Save a Preset (GUI)
 
-1. Configure desired advanced filters (Nearby, Levels, Time, Exclude, Range)
-2. Click **Presets** chip in advanced filters bar
-3. Click **Save** button in preset form
-4. Enter a descriptive name (e.g., "Production Errors", "SSH Debug")
-5. Click **OK** or press `Enter`
-6. Preset appears in preset list
+1. Set the advanced filters
+2. Click the **Presets** chip
+3. Enter a name (e.g., "Production Errors")
+4. Click **Save**. If the name is taken, GoFLE asks before it replaces the preset
+
+The search text is not saved, only the filters.
 
 ### Load a Preset (GUI)
 
-1. Click **Presets** chip
-2. Select preset from list
-3. Filters apply automatically
-4. Search re-runs with preset values
+1. Click the **Presets** chip
+2. Click the preset. The filters are applied and the search runs again
 
 ### Delete a Preset (GUI)
 
-1. Click **Presets** chip
-2. Hover over preset in list
-3. Click **×** (delete) icon
-4. Confirm deletion
+1. Click the **Presets** chip
+2. Click **×** next to the preset. It is deleted at once
 
 ### Desktop and CLI Presets
 
-The two lists are separate. The desktop app keeps presets in the storage of its window
-(`localStorage` key `gofle.searchPresets`), the CLI in `search_presets.json` in the
-config directory. The desktop app has no export or import button.
+The desktop app and the CLI viewer (key `P`) use one list, `search_presets.json` in the
+config directory. Some settings differ:
+
+| Setting | Desktop app | CLI viewer |
+|---------|-------------|------------|
+| Search text and its options | Not saved. Loaded if the preset has them | Saved and loaded. A preset without them keeps the current search |
+| Context lines | Always from Settings → Search | Saved and loaded |
+| Range by line numbers | Loaded; cannot be set | Saved and loaded |
+| From cursor, last N lines | Saved and loaded | Loaded for the open log |
+| Top | Saved and loaded | Ignored |
+
+Presets from older desktop versions move to the shared list at the first start. If the
+name is taken by a different preset, "(2)" is added to the name.
 
 ### CLI Preset Management
 
@@ -78,15 +84,12 @@ gofle presets import my-presets.json
 ]
 ```
 
-The import also reads the value of the desktop app's `localStorage` key
-`gofle.searchPresets`. The Range and Top settings of a desktop preset are not imported.
-
 ## Expected Result
 
 - Preset saved and appears in list
 - Loading preset restores all filter values
 - Search re-runs automatically
-- Presets persist across sessions (each app keeps its own list)
+- Presets persist across sessions and are the same in the desktop app and the CLI
 
 ## Verification
 
@@ -100,10 +103,9 @@ The import also reads the value of the desktop app's `localStorage` key
 
 | Symptom | Cause | Resolution |
 |---------|-------|------------|
-| Preset not loading | Damaged preset data | Delete the preset and save it again |
-| CLI doesn't see GUI presets | The lists are separate | Create the preset in the CLI viewer (key `P`) or import it from a file |
+| "search_presets.json is damaged" | The file is not valid JSON | Fix or delete the file |
 | Import fails | Invalid JSON | Validate JSON syntax; use exported file as template |
-| Preset name conflict | Duplicate name | Delete old preset first or use different name |
+| Preset name conflict | Duplicate name | Replace the preset or use another name |
 
 ## Related Information
 

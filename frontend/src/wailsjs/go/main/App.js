@@ -167,3 +167,18 @@ export function GetVersion() {
   return window["go"]["main"]["App"]["GetVersion"]();
 }
 
+export function GetSearchPresets() {
+  return window['go']['main']['App']['GetSearchPresets']();
+}
+
+export function SaveSearchPreset(arg1) {
+  return window['go']['main']['App']['SaveSearchPreset'](arg1);
+}
+
+export function RemoveSearchPreset(arg1) {
+  return window['go']['main']['App']['RemoveSearchPreset'](arg1);
+}
+
+export function MigrateSearchPresets(arg1) {
+  return window['go']['main']['App']['MigrateSearchPresets'](arg1);
+}

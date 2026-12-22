@@ -9,10 +9,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// PresetsCmd manages the CLI search presets (search_presets.json).
+// PresetsCmd manages the search presets shared with the desktop app (search_presets.json).
 var PresetsCmd = &cobra.Command{
 	Use:   "presets",
-	Short: "List, import or export search presets",
+	Short: "List, import or export search presets (shared with the desktop app)",
 	Args:  UsageArgs(cobra.MaximumNArgs(0)),
 	RunE:  runPresetsList,
 }
@@ -21,14 +21,13 @@ var presetsImportCmd = &cobra.Command{
 	Use:   "import <file.json>",
 	Short: "Import presets from a JSON file",
 	Long: `Import search presets from a file made by "gofle presets export", or from the
-value of the desktop app's localStorage key gofle.searchPresets:
+localStorage key gofle.searchPresets of an older desktop app:
 
   [{"name":"errors","filter":{"exclude_patterns":["debug"],"nearby_query":"timeout",...}}]
   [{"name":"errors","filter":{"exclude":["debug"],"nearbyQuery":"timeout",...}}]
 
-Presets are merged into search_presets.json, which the in-viewer P key also
-uses. Existing names are replaced. The desktop Range and Top settings are not
-imported.`,
+Presets are merged into search_presets.json, which the desktop app and the
+in-viewer P key also use. Existing names are replaced.`,
 	Args: UsageArgs(cobra.ExactArgs(1)),
 	RunE: runPresetsImport,
 }
@@ -127,6 +126,9 @@ func runPresetsExport(cmd *cobra.Command, args []string) error {
 		IsRegex         bool     `json:"is_regex,omitempty"`
 		CaseSensitive   bool     `json:"case_sensitive,omitempty"`
 		InvertMatch     bool     `json:"invert_match,omitempty"`
+		RangeMode       string   `json:"range_mode,omitempty"`
+		LastN           int64    `json:"last_n,omitempty"`
+		TopMode         bool     `json:"top_mode,omitempty"`
 	}
 	type guiItem struct {
 		Name   string    `json:"name"`
@@ -155,6 +157,9 @@ func runPresetsExport(cmd *cobra.Command, args []string) error {
 				IsRegex:         p.IsRegex,
 				CaseSensitive:   p.CaseSensitive,
 				InvertMatch:     p.InvertMatch,
+				RangeMode:       p.RangeMode,
+				LastN:           p.LastN,
+				TopMode:         p.TopMode,
 			},
 		})
 	}

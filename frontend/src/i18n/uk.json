@@ -16,6 +16,7 @@
   "adv_nearby_window": "Вікно (рядки)",
   "adv_preset_empty": "Немає пресетів",
   "adv_preset_name": "Назва пресету",
+  "adv_preset_replace": "Замінити пресет «{name}»?",
   "adv_preset_save": "Зберегти",
   "adv_presets": "Пресети",
   "adv_range": "Діапазон",
