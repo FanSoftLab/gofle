@@ -56,6 +56,16 @@ export class TabManager {
         return out;
     };
 
+    /** Activates the next (1) or previous (-1) tab, going around at the ends. */
+    public switchBy = (step: 1 | -1) => {
+        const ids = this.orderedTabIds();
+        if (ids.length < 2) return;
+        const at = this.ctx.activeTabId ? ids.indexOf(this.ctx.activeTabId) : -1;
+        const next = at < 0 ? 0 : (at + step + ids.length) % ids.length;
+        this.ctx.switchTab(ids[next]);
+        this.ctx.tabListEl.querySelector('.tab-item.active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    };
+
     /** Index in `strip` of the entry that visually contains the given tab. */
     private topLevelIndexOfTab = (tabId: string): number => {
         const tab = this.ctx.tabs.get(tabId);

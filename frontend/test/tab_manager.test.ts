@@ -77,6 +77,7 @@ function createMockContext(overrides: Record<string, unknown> = {}): AppContext 
     searchLayoutPopover: null as unknown as never,
     searchLayoutIcon: null as unknown as never,
     tabListEl: {
+      querySelector: vi.fn(() => null),
       innerHTML: '',
       appendChild: vi.fn(),
       querySelectorAll: vi.fn(() => []),
@@ -206,6 +207,31 @@ describe('TabManager', () => {
       ctx.groups.set('g1', createGroup('g1', { memberIds: ['t1', 'missing'] }));
       ctx.strip = [{ type: 'group', id: 'g1' }];
       expect(tm.orderedTabIds()).toEqual(['t1']);
+    });
+  });
+
+  describe('switchBy', () => {
+    it('goes through tabs and group members in order, around the ends', () => {
+      for (const id of ['t1', 't2', 't3']) ctx.tabs.set(id, createTab(id));
+      ctx.groups.set('g1', createGroup('g1', { memberIds: ['t2', 't3'] }));
+      ctx.strip = [{ type: 'tab', id: 't1' }, { type: 'group', id: 'g1' }];
+      const go = vi.fn((id: string) => { ctx.activeTabId = id; });
+      ctx.switchTab = go as any;
+      ctx.activeTabId = 't1';
+      tm.switchBy(1);
+      tm.switchBy(1);
+      tm.switchBy(1);
+      tm.switchBy(-1);
+      expect(go.mock.calls.map((c) => c[0])).toEqual(['t2', 't3', 't1', 't3']);
+    });
+
+    it('does nothing with a single tab', () => {
+      ctx.tabs.set('t1', createTab('t1'));
+      ctx.strip = [{ type: 'tab', id: 't1' }];
+      ctx.activeTabId = 't1';
+      ctx.switchTab = vi.fn();
+      tm.switchBy(1);
+      expect(ctx.switchTab).not.toHaveBeenCalled();
     });
   });
 

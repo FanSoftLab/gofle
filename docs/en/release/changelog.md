@@ -97,6 +97,8 @@ Complete history of user-visible changes for each GoFLE release.
   `Tab` stays inside, `Enter` submits (go to line, connect, rename), and
   single-key shortcuts do not act on the log under a dialog. `F1` opened the help
   and the shortcut list on top of each other; the list is now only on `?`.
+- **`Ctrl+W`, `Ctrl+Tab` and `Ctrl+Shift+Tab`** work in the desktop app; the help
+  listed them, but they did nothing.
 - **Log context menu** stays inside the window.
 - **Light theme:** search matches and the selected pane layout were white on a
   pale background. The dark theme has lighter secondary text. Small buttons are

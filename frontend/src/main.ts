@@ -1504,6 +1504,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             tabManager.reopenClosed();
             return;
         }
+        // By key position: with a Cyrillic layout e.key is not "w".
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyW') {
+            e.preventDefault();
+            if (!e.repeat && ctx.activeTabId) void tabManager.closeTab(ctx.activeTabId);
+            return;
+        }
+        if (e.ctrlKey && !e.altKey && e.key === 'Tab') {
+            e.preventDefault();
+            tabManager.switchBy(e.shiftKey ? -1 : 1);
+            return;
+        }
 
         // Match navigation (F3 / Alt+arrows) — useful while search is focused.
         // Shift is checked here: otherwise Shift+F3 also matches and goes forward.
