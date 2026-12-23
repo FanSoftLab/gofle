@@ -204,6 +204,12 @@ func run() int {
 
 	go func() {
 		<-ctx.Done()
+		// The deferred stop() of a normal exit also ends ctx, with the plain
+		// Canceled cause. A signal sets its own, which errors.Is also reports as
+		// Canceled, so compare directly.
+		if context.Cause(ctx) == context.Canceled { //nolint:errorlint // see above
+			return
+		}
 		// Restore the default disposition after the first interrupt: a second
 		// Ctrl+C must kill the process outright, never be absorbed by a handler
 		// that has already asked everything to wind down.
