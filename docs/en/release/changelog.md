@@ -13,6 +13,8 @@ Complete history of user-visible changes for each GoFLE release.
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-23
+
 ### Fixed
 
 - **Regex matches are highlighted in the desktop app.** The log marked only
