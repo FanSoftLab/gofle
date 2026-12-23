@@ -646,30 +646,41 @@ body.theme-light select option {
 }
 
 #main-container {
+    position: relative;
     display: flex;
     flex-direction: column;
     flex: 1;
+    min-height: 0;
     overflow: hidden;
 }
+#main-container.split-vertical { flex-direction: row; }
 
 .panel {
     position: relative;
     overflow: hidden;
-    background-color: var(--bg-primary);
 }
 
+/* The results pane takes a percentage of the window (results_pane.ts), so both
+   panes keep their proportions. The minimums are MIN_PANE in results_pane.ts. */
 #panel-top {
-    flex: 1;
-    min-height: 100px;
+    order: 1;
+    flex: 1 1 0;
+    min-height: 112px;
 }
-
 #panel-bottom {
-    height: 250px;
-    min-height: 60px;
-    flex: none;
+    order: 3;
+    flex: 0 1 var(--results-size, 50%);
+    min-height: 112px;
+}
+.results-first > #panel-top { order: 3; }
+.results-first > #panel-bottom { order: 1; }
+.split-vertical > .panel {
+    min-width: 220px;
+    min-height: 0;
 }
 
 .splitter {
+    order: 2;
     height: 6px;
     background-color: var(--splitter-color);
     cursor: row-resize;
@@ -678,6 +689,45 @@ body.theme-light select option {
     user-select: none;
     transition: background-color 0.2s ease;
 }
+.split-vertical > .splitter {
+    width: 6px;
+    height: auto;
+    cursor: col-resize;
+}
+
+/* Small window: the log has all the space, the results slide over it. */
+.drawer:not(.results-only) > .splitter { display: none; }
+.drawer:not(.results-only) > #panel-bottom {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    z-index: 20;
+    width: min(560px, 88%);
+    border-left: 1px solid var(--border-color);
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.45);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition: transform 0.15s ease-out, visibility 0.15s;
+}
+.drawer.split-vertical.results-first:not(.results-only) > #panel-bottom {
+    right: auto;
+    left: 0;
+    border-left: 0;
+    border-right: 1px solid var(--border-color);
+    transform: translateX(-100%);
+}
+#main-container.drawer.drawer-open:not(.results-only) > #panel-bottom {
+    transform: none;
+    visibility: visible;
+}
+@media (prefers-reduced-motion: reduce) {
+    .drawer > #panel-bottom { transition: none !important; }
+}
+
+/* Until the settings are applied: no default layout, then a jump to the saved one. */
+body.loading { background-color: transparent; }
+body.loading > * { visibility: hidden; }
 
 .splitter:hover {
     background-color: var(--accent-color);
@@ -1387,6 +1437,11 @@ button.recent-remove-btn .icon,
     font-size: 12px;
 }
 
+.btn-nav.active {
+    color: var(--text-color);
+    border-color: var(--accent-color);
+}
+
 .btn-nav:disabled {
     opacity: 0.4;
     cursor: not-allowed;
@@ -1659,7 +1714,6 @@ kbd { background:var(--bg-tertiary); border:1px solid var(--border-color); borde
 
 #main-container.results-only #panel-bottom {
     flex: 1;
-    height: auto;
     min-height: 100px;
 }
 
@@ -2419,8 +2473,6 @@ body.theme-light .adv-datetime-row input[type="time"]::-webkit-calendar-picker-i
 #panel-bottom {
     display: flex !important;
     flex-direction: column;
-    min-height: 140px;
-    position: relative;
     background: var(--bg-primary);
 }
 .advanced-search-bar,

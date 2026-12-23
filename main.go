@@ -33,6 +33,17 @@ func main() {
 	os.Exit(run())
 }
 
+// windowBackground is the window color behind the page, visible at startup and
+// in the part not drawn yet while the window is being resized. Wails uses white
+// by default. For "system" the page corrects it (applyTheme in theme.ts).
+func windowBackground(theme string) *options.RGBA {
+	if theme == "light" {
+		return options.NewRGB(0xff, 0xff, 0xff)
+	}
+
+	return options.NewRGB(0x1e, 0x1e, 0x1e)
+}
+
 // windowTitle is the OS window / about-dialog title.
 func windowTitle() string {
 	return "Go Fast Log Explorer"
@@ -60,6 +71,9 @@ func run() int {
 		startState = options.Maximised
 	}
 
+	background := windowBackground(app.themeSetting())
+	setNativeBackground(background)
+
 	err = wails.Run(&options.App{
 		Title:            windowTitle(),
 		Width:            winWidth,
@@ -67,8 +81,10 @@ func run() int {
 		MinWidth:         640,
 		MinHeight:        480,
 		WindowStartState: startState,
+		BackgroundColour: background,
 		AssetServer: &assetserver.Options{
-			Assets: assets,
+			Assets:     assets,
+			Middleware: themedIndex(assets, app.themeSetting),
 		},
 		OnStartup: func(ctx context.Context) {
 			app.Startup(ctx)

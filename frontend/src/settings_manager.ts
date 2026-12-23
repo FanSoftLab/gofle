@@ -1,4 +1,5 @@
-import { resolveLang, resolveTheme, setLang, setOnLangChange } from './i18n';
+import { resolveLang, setLang, setOnLangChange } from './i18n';
+import { applyTheme } from './theme';
 import { showToast } from './toast';
 import type { AppContext } from './app_context';
 
@@ -175,7 +176,7 @@ export class SettingsManager {
         applyShowLineNumbers(p.showLineNumbers);
         const classes = document.body.className.split(/\s+/).filter((c) => c && !c.startsWith('theme-') && c !== 'word-wrap' && c !== 'hide-line-numbers');
         document.body.className = classes.join(' ');
-        document.body.classList.add(`theme-${resolveTheme(p.theme)}`);
+        applyTheme(p.theme);
         if (p.wordWrap) document.body.classList.add('word-wrap');
         if (!p.showLineNumbers) document.body.classList.add('hide-line-numbers');
         setLang(resolveLang(p.language));

@@ -478,7 +478,7 @@ func asIntSetting(v any) (int, bool) {
 	}
 }
 
-// SaveSearchPaneHeight persists the search-results panel height (used by the
+// SaveSearchPaneHeight persists the search-results panel height in percent (used by the
 // horizontal orientation). Returns an error if persistence fails.
 func (a *App) SaveSearchPaneHeight(height int) error {
 	a.cfg.Mu.Lock()
@@ -496,7 +496,7 @@ func (a *App) GetSearchPaneHeight() (int, error) {
 	return a.cfg.SearchPaneHeight, nil
 }
 
-// SaveSearchPaneWidth persists the search-results panel thickness for the
+// SaveSearchPaneWidth persists the search-results panel width in percent for the
 // vertical (side-by-side) orientation. The horizontal orientation keeps using
 // SaveSearchPaneHeight so existing saved values are preserved.
 func (a *App) SaveSearchPaneWidth(width int) error {
@@ -578,6 +578,14 @@ func (a *App) GetWindowGeometry() (int, int, bool) {
 	defer a.cfg.Mu.RUnlock()
 
 	return a.cfg.WindowWidth, a.cfg.WindowHeight, a.cfg.WindowMaximized
+}
+
+// themeSetting returns the saved theme: "dark", "light" or "system".
+func (a *App) themeSetting() string {
+	a.cfg.Mu.RLock()
+	defer a.cfg.Mu.RUnlock()
+
+	return a.cfg.Theme
 }
 
 // SaveCurrentWindowGeometry persists the window size and maximized state on

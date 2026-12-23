@@ -29,7 +29,7 @@ Document every user-facing setting in the GoFLE Settings dialog.
 | **View Mode** | `Split` (Log + Results), `Results Only`, `Log Only` | `Split` | Default pane layout when opening a file. |
 | **Follow (Tail)** | `On`, `Off` | `On` | Enable follow mode when opening a file. |
 | **Search Orientation** | `Horizontal`, `Vertical` | `Horizontal` | Results pane above/below (Horizontal) or left/right (Vertical). |
-| **Results Side** | `Bottom`, `Top`, `Left`, `Right` | `Bottom` | Which side of log holds results pane. |
+| **Results Side** | `Bottom`, `Top`, `Left`, `Right` | `Bottom` | Which side of log holds results pane. In a small window the results are a side panel over the log; `R` or the toolbar button opens it. |
 | **Match Case**, **Regex**, **Invert** | `On`, `Off` | `Off` | Search options of a newly opened tab. |
 
 ### Search

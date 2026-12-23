@@ -42,6 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The results pane keeps its share of the window.** Its size is saved in
+  percent, separately for the horizontal and vertical layout, and both panes
+  always keep a minimum size. Before, a size in pixels from a large window did
+  not fit in a smaller one. A size saved by an older version is reset to half.
+- **Results as a side panel in a small window.** When two panes do not fit
+  (window up to 800 px wide, or up to 560 px high with panes one above the
+  other), the log has the whole window and the results slide over it. A search
+  opens the panel; a click on a result, `Esc` or `R` closes it.
+- **Faster resizing.** Resizing the window or dragging the divider between the
+  panes no longer rebuilds all rows at every step.
 - **One list of search presets.** The desktop app now keeps presets in
   `search_presets.json`, as the CLI does. Presets of older versions are moved
   there at the first start. Saving under a taken name asks before replacing.
@@ -100,6 +110,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Ctrl+Shift+S` (save the whole log), listed in the docs, now exist. `Ctrl`
   with a single-key shortcut (`Ctrl+F`) no longer triggers it.
 - **`Ctrl+Shift+T` stopped working after "Close all tabs"**, even a cancelled one.
+- **Layout jump at startup.** The desktop window stays plain until the saved
+  theme, language and pane layout are applied.
+- **"Results only" in the desktop app** now gives the results the whole window.
+- **White flicker in the dark theme** while the desktop window is resized or
+  opened, also when a maximized window is restored: the window, the web view
+  and the first frame of the page now have the background of the theme.
 - **Log context menu** stays inside the window.
 - **Light theme:** search matches and the selected pane layout were white on a
   pale background. The dark theme has lighter secondary text. Small buttons are

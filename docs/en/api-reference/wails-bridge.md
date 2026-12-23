@@ -231,8 +231,8 @@ The search field uses the namespace `search`.
 | `SaveAppSettings(settings map[string]any) error` | Save the given settings; missing keys keep their value |
 | `SaveSettings(theme, language string, saveTabs bool) error` | Save only these three |
 | `SaveLogFontSize(px int) error` | Save the log font size, limited to 11–22 |
-| `GetSearchPaneHeight() (int, error)`, `SaveSearchPaneHeight(height int) error` | Results pane size, horizontal layout |
-| `GetSearchPaneWidth() (int, error)`, `SaveSearchPaneWidth(width int) error` | Results pane size, vertical layout |
+| `GetSearchPaneHeight() (int, error)`, `SaveSearchPaneHeight(height int) error` | Results pane size in percent, horizontal layout |
+| `GetSearchPaneWidth() (int, error)`, `SaveSearchPaneWidth(width int) error` | Results pane size in percent, vertical layout |
 | `GetSearchPaneLayout() (map[string]string, error)` | `orientation` and `side` of the results pane |
 | `SaveSearchPaneLayout(orientation, side string) error` | Save them |
 

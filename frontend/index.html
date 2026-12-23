@@ -10,9 +10,17 @@
          colors; inline scripts and remote origins are forbidden. -->
     <meta http-equiv="Content-Security-Policy"
           content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'">
+    <!-- First paint, before style.css. main.go sets data-theme on <html>. -->
+    <style>
+        html { background: #1e1e1e; }
+        html[data-theme="light"] { background: #ffffff; }
+        @media (prefers-color-scheme: light) {
+            html[data-theme="system"] { background: #ffffff; }
+        }
+    </style>
     <title>Go Fast Log Explorer</title>
 </head>
-<body class="theme-dark">
+<body class="theme-dark loading">
     <!-- Tab Bar Header -->
     <div class="tab-bar-container">
         <div class="tab-list" id="tab-list"></div>
@@ -101,6 +109,9 @@
         </div>
 
         <div class="search-nav-group">
+            <button class="btn-nav hidden" id="btn-results-drawer" aria-expanded="false" aria-controls="panel-bottom" data-i18n-title="tooltip_results_drawer">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M14 4v16"/></svg>
+            </button>
             <button class="btn-nav" id="btn-search-first" disabled data-i18n-title="nav_first_title">
                 <svg class="icon" viewBox="0 0 24 24"><polyline points="17 11 12 6 7 11"/><polyline points="17 18 12 13 7 18"/></svg>
             </button>

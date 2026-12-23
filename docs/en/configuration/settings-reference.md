@@ -65,7 +65,7 @@ restart unless noted.
 | Default FTP Port | `default_ftp_port` | int | `21` | |
 | Window Size | `window_width`, `window_height` | int | `1280`, `800` | Saved on exit |
 | Window Maximized | `window_maximized` | bool | `true` | Saved on exit |
-| Results Pane Size | `search_pane_height`, `search_pane_width` | int | `0` (automatic) | Saved when you resize the pane |
+| Results Pane Size | `search_pane_height`, `search_pane_width` | int | `0` (half) | Percent of the window, `1`–`99`; saved when you resize the pane |
 
 The master key for stored passwords is not a setting. See
 [Encryption Details](config-files.md#encryption-details).

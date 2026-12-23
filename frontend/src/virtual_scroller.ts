@@ -96,6 +96,12 @@ export class VirtualScroller {
    *  change forces a synchronous layout. Updated on resize/relayout. */
   private viewH = 0;
   private viewW = 0;
+  /** Viewport size at the last onResize. */
+  private resizedH = -1;
+  private resizedW = -1;
+  private resizing = false;
+  private resizeSettle: ReturnType<typeof setTimeout> | undefined;
+  private static readonly RESIZE_SETTLE_MS = 120;
   /** Row offsets are relative to this index; the container is translated by
    *  the scroll offset, so a scroll within the mounted rows is one write. */
   private rowBase = 0;
@@ -155,13 +161,12 @@ export class VirtualScroller {
     window.addEventListener('resize', () => this.onResize());
     // Panel/splitter size changes do not fire window.resize — observe the viewport.
     if (typeof ResizeObserver !== 'undefined') {
-      let roT = 0;
+      // Runs after layout and before paint: a frame later the rows would be
+      // painted once with the heights of the old width.
       const ro = new ResizeObserver(() => {
-        if (roT) cancelAnimationFrame(roT);
-        roT = requestAnimationFrame(() => {
-          roT = 0;
-          this.onResize();
-        });
+        // A window resize was already handled by its own event.
+        if (this.viewport.clientHeight === this.resizedH && this.viewport.clientWidth === this.resizedW) return;
+        this.onResize();
       });
       ro.observe(this.viewport);
     }
@@ -992,7 +997,7 @@ export class VirtualScroller {
   /** Mount enough rows to cover the viewport in pixels (wrap-aware). */
   private indexWindow(firstVisibleIndex: number, fractional: number): { startIdx: number; endIdx: number } {
     const vh = this.effectiveClientHeight();
-    const bufPx = this.wordWrap ? Math.max(vh, 400) : this.bufferCount * this.lineHeight;
+    const bufPx = this.wordWrap ? (this.resizing ? 100 : Math.max(vh, 400)) : this.bufferCount * this.lineHeight;
 
     if (!this.wordWrap) {
       return {
@@ -1270,13 +1275,21 @@ export class VirtualScroller {
 
   private onResize() {
     const { widthChanged } = this.measureViewport();
-    const prevLine = this.lineHeight;
-    this.measureLineHeight();
-    this.measureCharWidth();
-    // Only a new width (or font) changes wrapped heights and row content
-    // width; a height change (splitter, panel) only shows more or fewer rows.
-    const rebuild = widthChanged || this.lineHeight !== prevLine;
-    if (this.wordWrap && rebuild) this.heightCache.clear();
+    this.resizedH = this.viewH;
+    this.resizedW = this.viewW;
+    // Text wraps at the new width: other row heights. Without wrap the width
+    // changes nothing in the rows, and a height change only shows more or fewer
+    // of them. While the size keeps changing, heights of the mounted rows are
+    // computed, not measured, and rows far outside the view are not kept.
+    if (this.wordWrap && widthChanged) {
+      this.heightCache.clear();
+      for (const [idx, node] of this.renderedNodes) {
+        this.rememberHeight(idx, this.estimateHeight(this.rowRawContent.get(node) ?? ''));
+      }
+    }
+    this.resizing = true;
+    clearTimeout(this.resizeSettle);
+    this.resizeSettle = setTimeout(() => this.onResizeEnd(), VirtualScroller.RESIZE_SETTLE_MS);
     this.updateLayout();
     this.recalculateVisible();
     if (this.jumpTarget !== null && this.jumpTarget < this.totalLines && !this.anchorAtBottom) {
@@ -1285,6 +1298,23 @@ export class VirtualScroller {
       this.pendingAnchor = this.anchorAboveTarget(this.jumpTarget, VirtualScroller.JUMP_VIEWPORT_FRACTION);
       if (this.wordWrap) this.pendingJump = { index: this.jumpTarget, passes: VirtualScroller.MAX_JUMP_PASSES };
       this.applyPendingAnchor();
+    }
+    this.render(false);
+  }
+
+  /** The size is final: measure the font (zoom) and rows, mount the full buffer. */
+  private onResizeEnd() {
+    this.resizing = false;
+    const prevLine = this.lineHeight;
+    this.measureLineHeight();
+    this.measureCharWidth();
+    const rebuild = this.lineHeight !== prevLine;
+    if (rebuild) {
+      this.heightCache.clear();
+      this.updateLayout();
+    } else if (this.wordWrap && this.totalLines > 0) {
+      const w = this.currentWindow();
+      this.refineMeasuredHeights(w.firstVisibleIndex, w.fractional);
     }
     this.render(rebuild);
   }

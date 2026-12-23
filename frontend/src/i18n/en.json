@@ -317,6 +317,7 @@
   "tooltip_lvl_w": "Show only WARN",
   "tooltip_open_files": "Open File(s)",
   "tooltip_open_ssh": "Open remote log",
+  "tooltip_results_drawer": "Show or hide the search results (R)",
   "tooltip_search_layout": "Search results layout",
   "tooltip_settings": "Settings",
   "history_delete_item": "Delete item",

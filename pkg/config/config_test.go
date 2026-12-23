@@ -1124,3 +1124,11 @@ func TestCLIMouseSetting(t *testing.T) {
 		t.Fatal("expected CLIMouse default true when the key is missing")
 	}
 }
+
+func TestPanePercent(t *testing.T) {
+	for in, want := range map[int]int{0: 0, -5: 0, 1: 1, 35: 35, 99: 99, 100: 0, 948: 0} {
+		if got := panePercent(in); got != want {
+			t.Errorf("panePercent(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

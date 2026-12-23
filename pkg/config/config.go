@@ -216,6 +216,16 @@ type AppConfig struct {
 	Mu sync.RWMutex
 }
 
+// panePercent checks a saved results pane size. It is a percentage of the
+// window; 0 means half. Larger values are pixels from an older version.
+func panePercent(v int) int {
+	if v < 1 || v > 99 {
+		return 0
+	}
+
+	return v
+}
+
 // settingsFile is the on-disk shape of the settings.json file.
 // Shared by the CLI viewer and the desktop app (same config directory).
 // SaveTabsExit is a pointer so a missing JSON key does not silently force the
@@ -459,8 +469,8 @@ func (c *AppConfig) loadSettings() {
 		c.SaveTabsExit = *sf.SaveTabsExit
 	}
 	// else keep the constructor default (true) when the key is absent
-	c.SearchPaneHeight = sf.SearchPaneHeight
-	c.SearchPaneWidth = sf.SearchPaneWidth
+	c.SearchPaneHeight = panePercent(sf.SearchPaneHeight)
+	c.SearchPaneWidth = panePercent(sf.SearchPaneWidth)
 	c.SearchOrientation = sf.SearchOrientation
 	c.SearchSide = sf.SearchSide
 	c.ViewMode = sf.ViewMode

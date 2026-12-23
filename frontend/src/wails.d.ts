@@ -43,6 +43,7 @@ declare global {
         runtime: {
             EventsOn(event: string, callback: (data: any) => void): void;
             OnFileDrop(callback: (x: number, y: number, paths: string[]) => void, useDropTarget?: boolean): void;
+            WindowSetBackgroundColour?(r: number, g: number, b: number, a: number): void;
         };
     }
 }

@@ -2,7 +2,7 @@
 import './style.css';
 import { VirtualScroller, LogLineData } from './virtual_scroller';
 import {
-    t, setLang, getLang, initI18n, resolveLang, resolveTheme,
+    t, setLang, getLang, initI18n, resolveLang,
 } from './i18n';
 import { initToasts, showToast } from './toast';
 import type { AppContext, TabData, TabGroup, StripEntry } from './app_context';
@@ -16,12 +16,19 @@ import { AdvancedSearchBar, migrateLegacyPresets } from './search_advanced';
 import { HelpModal } from './help_modal';
 import { initModalKeys, topModal } from './modal_keys';
 import { shortcutKey } from './shortcut_key';
+import { ResultsPane, type Orientation, type Side } from './results_pane';
+import { applyTheme } from './theme';
 
 type FileStatsResponse = any;
 
 let pendingStartupArgs: string[] = [];
 
+/** The page stays hidden (body.loading) until the saved layout is applied. */
+const showPage = () => document.body.classList.remove('loading');
+
 document.addEventListener('DOMContentLoaded', async () => {
+    // A failed or slow start must not leave an empty window.
+    setTimeout(showPage, 2000);
     const getApi = () => (window as any).go?.main?.App;
 
     const ctx: AppContext = {
@@ -316,10 +323,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     applyStatusbarInset();
     window.addEventListener('resize', applyStatusbarInset);
 
+    const resultsPane = new ResultsPane(ctx.mainContainer, document.getElementById('btn-results-drawer')!);
+
     // Filter row click bound after navigateMatch (see bindFilterRowClick).
     const bindFilterRowClick = () => {
         filterScroller.setOnRowClick(async (matchIndex, sourceIndex) => {
             if (matchIndex < 0) return;
+            resultsPane.closeDrawer();
             filterScroller.setHighlightedLine(matchIndex);
             if (ctx.activeTabId && ctx.tabs.has(ctx.activeTabId)) {
                 const tab = ctx.tabs.get(ctx.activeTabId)!;
@@ -361,7 +371,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             filterScroller.refreshMetrics();
         }
     });
-    void settingsManager.loadAndApply().then((prefs) => {
+    const prefsLoaded = settingsManager.loadAndApply().then((prefs) => {
         mainScroller.setWordWrap(!!prefs.wordWrap);
         filterScroller.setWordWrap(!!prefs.wordWrap);
     });
@@ -532,6 +542,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 tab.currentMatchIndex = matches > 0 ? 0 : -1;
             }
             mainScroller.setSearchQuery(query);
+            if (matches > 0 && (tab.searchQuery || tab.secondaryQuery)) resultsPane.openDrawer();
             updateSearchNavState();
             syncSearchClearBtn();
         } else {
@@ -892,40 +903,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     // --- Search pane layout (orientation + side) ---
     let searchOrientation = 'horizontal';
     let searchSide = 'bottom';
-    // Per-orientation thickness. 0 means "split in half" (the default) and is
-    // resolved to half the container size when the layout is applied.
-    let searchThicknessH = 0;
-    let searchThicknessV = 0;
-
-    const getThickness = () => searchOrientation === 'vertical' ? searchThicknessV : searchThicknessH;
-    const setThickness = (v: number) => {
-        if (searchOrientation === 'vertical') searchThicknessV = v;
-        else searchThicknessH = v;
-    };
-
     const applySearchPaneLayout = (orientation: string, side: string) => {
         searchOrientation = orientation;
         searchSide = side;
-        const { mainContainer, panelTop, panelBottom: panel } = ctx;
-        const splitterEl = document.getElementById('splitter')!;
-        mainContainer.style.flexDirection = orientation === 'vertical' ? 'row' : 'column';
-        panel.style.height = '';
-        panel.style.width = '';
-        panel.style.flex = 'none';
-        const resultsFirst = side === 'top' || side === 'left';
-        panelTop.style.order = resultsFirst ? '3' : '1';
-        splitterEl.style.order = '2';
-        panel.style.order = resultsFirst ? '1' : '3';
-        splitterEl.style.cursor = orientation === 'vertical' ? 'col-resize' : 'row-resize';
-        // Give the splitter a non-zero thickness on the correct axis so it is
-        // always grabbable (in a row layout a 0-width splitter is invisible).
-        if (orientation === 'vertical') {
-            splitterEl.style.width = '6px';
-            splitterEl.style.height = '100%';
-        } else {
-            splitterEl.style.height = '6px';
-            splitterEl.style.width = '100%';
-        }
+        resultsPane.setLayout(orientation as Orientation, side as Side);
         // Reflect orientation in the toolbar toggle icon.
         const icon = ctx.btnSearchLayout.querySelector('svg');
         if (icon) {
@@ -944,31 +925,18 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ? (b.dataset.side === 'left' || b.dataset.side === 'right' ? '' : 'none')
                 : (b.dataset.side === 'top' || b.dataset.side === 'bottom' ? '' : 'none');
         });
-        // Resolve and apply the thickness on the correct axis. 0 => half.
-        const containerSize = orientation === 'vertical'
-            ? mainContainer.clientWidth
-            : mainContainer.clientHeight;
-        let thickness = getThickness();
-        if (!thickness || thickness < 60) {
-            thickness = Math.floor((containerSize > 0 ? containerSize : 800) / 2);
-        }
-        if (orientation === 'vertical') {
-            panel.style.width = `${thickness}px`;
-            panel.style.height = '100%';
-        } else {
-            panel.style.height = `${thickness}px`;
-            panel.style.width = '100%';
-        }
     };
 
     // --- Splitter (resize the search pane on the active axis) ---
     const splitter = document.getElementById('splitter')!;
     let isDragging = false;
     let startPos = 0;
-    let startSize = 250;
+    let startSize = 0;
+    let paneSize = 0;
 
     splitter.addEventListener('mousedown', (e) => {
         isDragging = true;
+        paneSize = 0;
         startPos = searchOrientation === 'vertical' ? e.clientX : e.clientY;
         startSize = searchOrientation === 'vertical' ? ctx.panelBottom.clientWidth : ctx.panelBottom.clientHeight;
         document.body.style.cursor = searchOrientation === 'vertical' ? 'col-resize' : 'row-resize';
@@ -977,29 +945,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     document.addEventListener('mousemove', (e) => {
         if (!isDragging) return;
-        const container = ctx.mainContainer;
-        const minSize = 60;
-        let newSize: number;
-        if (searchOrientation === 'vertical') {
-            const containerSize = container.clientWidth;
-            const delta = searchSide === 'left' ? e.clientX - startPos : startPos - e.clientX;
-            newSize = startSize + delta;
-            if (newSize < minSize) newSize = minSize;
-            if (newSize > containerSize - 100) newSize = containerSize - 100;
-            ctx.panelBottom.style.width = `${newSize}px`;
-            ctx.panelBottom.style.height = '100%';
-        } else {
-            const containerSize = container.clientHeight;
-            const delta = searchSide === 'top' ? e.clientY - startPos : startPos - e.clientY;
-            newSize = startSize + delta;
-            if (newSize < minSize) newSize = minSize;
-            if (newSize > containerSize - 100) newSize = containerSize - 100;
-            ctx.panelBottom.style.height = `${newSize}px`;
-            ctx.panelBottom.style.width = '100%';
-        }
-        setThickness(Math.round(newSize));
-        mainScroller.render();
-        filterScroller.render();
+        const pos = searchOrientation === 'vertical' ? e.clientX : e.clientY;
+        const resultsFirst = searchSide === 'left' || searchSide === 'top';
+        // The scrollers follow the new size through their ResizeObserver.
+        paneSize = resultsPane.resize(startSize + (resultsFirst ? pos - startPos : startPos - pos));
     });
 
     document.addEventListener('mouseup', () => {
@@ -1008,12 +957,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             document.body.style.cursor = '';
             document.body.style.userSelect = '';
             const api = getApi();
-            const thickness = getThickness();
-            if (api) {
+            if (api && paneSize) {
                 if (searchOrientation === 'vertical') {
-                    if (api.SaveSearchPaneWidth) api.SaveSearchPaneWidth(thickness);
+                    if (api.SaveSearchPaneWidth) api.SaveSearchPaneWidth(paneSize);
                 } else {
-                    if (api.SaveSearchPaneHeight) api.SaveSearchPaneHeight(thickness);
+                    if (api.SaveSearchPaneHeight) api.SaveSearchPaneHeight(paneSize);
                 }
             }
         }
@@ -1589,6 +1537,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Escape: clear search if focused/has text → blur.
         if (e.key === 'Escape') {
+            if (resultsPane.isDrawerOpen()) {
+                e.preventDefault();
+                resultsPane.closeDrawer();
+                return;
+            }
             const active = document.activeElement as HTMLElement | null;
             const inSearch =
                 active === ctx.searchInput || active?.id === 'secondary-search-input';
@@ -1639,7 +1592,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         else if (key === '[') { ctx.btnNavFirst.click(); }
         else if (key === ']') { ctx.btnNavLast.click(); }
         else if (key === 'f') { ctx.btnFollow.click(); }
-        else if (key === 'r') { toggleResultsOnly(); }
+        else if (key === 'r') {
+            if (resultsPane.isDrawer()) resultsPane.toggleDrawer();
+            else toggleResultsOnly();
+        }
         else if (key === '?') { helpEl?.classList.toggle('hidden'); }
         else if (key === 'e' && ctx.activeTabId) {
             const tab = ctx.tabs.get(ctx.activeTabId)!;
@@ -1659,8 +1615,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const cfg = await api.GetSettings();
                 if (cfg) {
                     setLang(resolveLang(cfg.language as string | undefined));
-                    document.body.className = `theme-${resolveTheme(cfg.theme as string | undefined)}`;
-                    // Restore the search-results panel orientation, side and thickness.
+                    applyTheme(cfg.theme as string | undefined);
+                    // Restore the search-results panel size, orientation and side.
+                    resultsPane.setSizes(cfg.search_pane_height, cfg.search_pane_width);
                     try {
                         const layout = await api.GetSearchPaneLayout();
                         let orient = (layout && layout.orientation) || 'horizontal';
@@ -1670,23 +1627,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                         // Keep the side consistent with the orientation.
                         if (orient === 'vertical' && (side === 'top' || side === 'bottom')) side = 'right';
                         if (orient === 'horizontal' && (side === 'left' || side === 'right')) side = 'bottom';
-                        // Restore the persisted thickness per orientation. A value
-                        // of 0 (or missing) means "split in half" and is resolved
-                        // inside applySearchPaneLayout.
-                        if (cfg.search_pane_height && cfg.search_pane_height > 50) {
-                            searchThicknessH = cfg.search_pane_height;
-                        }
-                        if (cfg.search_pane_width && cfg.search_pane_width > 50) {
-                            searchThicknessV = cfg.search_pane_width;
-                        }
                         applySearchPaneLayout(orient, side);
                     } catch (layoutErr) {
                         console.error('Failed to load search pane layout:', layoutErr);
                         showToast(String((layoutErr as any)?.message ?? layoutErr), 'error');
-                        if (cfg.search_pane_height && cfg.search_pane_height > 50) {
-                            searchThicknessH = cfg.search_pane_height;
-                            applySearchPaneLayout(searchOrientation, searchSide);
-                        }
                     }
                     const args = (cfg as any).startup_args;
                     if (Array.isArray(args) && args.length > 0) {
@@ -1705,7 +1649,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
     };
-    await loadSettings();
+    await Promise.all([loadSettings(), prefsLoaded.catch((err) => console.error('Failed to load preferences:', err))]);
+    showPage();
     migrateLegacyPresets(getApi()).catch((err) => console.error('Preset migration failed:', err));
 
     const startupBehavior = (getPrefs().startupBehavior || 'session').toLowerCase();

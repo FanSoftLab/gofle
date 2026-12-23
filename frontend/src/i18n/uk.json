@@ -317,6 +317,7 @@
   "tooltip_lvl_w": "Показати лише WARN",
   "tooltip_open_files": "Відкрити файл(и)",
   "tooltip_open_ssh": "Відкрити віддалений лог",
+  "tooltip_results_drawer": "Показати або сховати результати пошуку (R)",
   "tooltip_search_layout": "Розташування результатів пошуку",
   "tooltip_settings": "Налаштування",
   "history_delete_item": "Видалити елемент",
