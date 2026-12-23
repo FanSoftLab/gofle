@@ -120,6 +120,8 @@ Complete history of user-visible changes for each GoFLE release.
 - **Layout jump at startup.** The desktop window stays plain until the saved
   theme, language and pane layout are applied.
 - **"Results only" in the desktop app** now gives the results the whole window.
+- **"System" theme.** The app follows a change of the system theme while it is
+  running, and no longer opens with a dark window on a light system.
 - **White flicker in the dark theme** while the desktop window is resized or
   opened, also when a maximized window is restored: the window, the web view
   and the first frame of the page now have the background of the theme.

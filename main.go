@@ -35,9 +35,9 @@ func main() {
 
 // windowBackground is the window color behind the page, visible at startup and
 // in the part not drawn yet while the window is being resized. Wails uses white
-// by default. For "system" the page corrects it (applyTheme in theme.ts).
-func windowBackground(theme string) *options.RGBA {
-	if theme == "light" {
+// by default. The page changes it with the theme (applyTheme in theme.ts).
+func windowBackground(theme string, systemDark func() bool) *options.RGBA {
+	if theme == "light" || (theme != "dark" && !systemDark()) {
 		return options.NewRGB(0xff, 0xff, 0xff)
 	}
 
@@ -71,7 +71,7 @@ func run() int {
 		startState = options.Maximised
 	}
 
-	background := windowBackground(app.themeSetting())
+	background := windowBackground(app.themeSetting(), systemPrefersDark)
 	setNativeBackground(background)
 
 	err = wails.Run(&options.App{

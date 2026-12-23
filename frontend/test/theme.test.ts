@@ -18,4 +18,23 @@ describe('applyTheme', () => {
     const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     expect(setBackground).toHaveBeenCalledWith(...rgb, 255);
   });
+
+  it('follows the system theme only with the system setting', () => {
+    let dark = false;
+    let change = () => {};
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() { return dark; },
+      addEventListener: (_: string, f: () => void) => { change = f; },
+    }));
+    applyTheme('system');
+    expect(document.body.classList.contains('theme-light')).toBe(true);
+    dark = true;
+    change();
+    expect(document.body.classList.contains('theme-dark')).toBe(true);
+
+    applyTheme('light');
+    change();
+    expect(document.body.classList.contains('theme-light')).toBe(true);
+    vi.unstubAllGlobals();
+  });
 });
