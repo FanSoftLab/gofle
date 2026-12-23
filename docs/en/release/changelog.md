@@ -13,6 +13,18 @@ Complete history of user-visible changes for each GoFLE release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Regex matches are highlighted in the desktop app.** The log marked only
+  plain-text matches; a pattern such as `timeout|refused` found lines but did not
+  mark the text.
+- **Error and warning counters after a session restore.** The status bar could
+  show `E:0 W:0`, the counts of another tab, until the file grew.
+- **`gofle_cli session restore` opens all saved tabs.** It opened only the active
+  one, and closing the viewer then saved the session without the others.
+- **Tab groups in the terminal viewer.** A new tab no longer joins the group of
+  the tab before it, and an open tab gets its saved group back on restore.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added

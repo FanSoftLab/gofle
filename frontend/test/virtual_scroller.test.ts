@@ -176,6 +176,21 @@ describe('VirtualScroller', () => {
     expect(scroller).toBeDefined();
   });
 
+  it('setSearchQuery marks regex matches, alone and with extra terms', () => {
+    const scroller = new VirtualScroller('viewport', async (): Promise<LogLineData[]> => []) as any;
+    const text = { innerHTML: '' };
+    const row = { children: [{}, text], dataset: { sourceIndex: '0' } };
+    scroller.renderedNodes.set(0, row);
+    scroller.rowRawContent.set(row, 'db refused');
+
+    scroller.setSearchQuery('timeout|refused');
+    expect(text.innerHTML).toBe('db refused');
+    scroller.setSearchQuery('timeout|refused', true);
+    expect(text.innerHTML).toBe('db <mark class="search-highlight">refused</mark>');
+    scroller.setHighlightTerms([{ q: 'db', cls: 'hl-secondary' }]);
+    expect(text.innerHTML).toContain('<span class="search-highlight">refused</span>');
+  });
+
   it('setWordWrap toggles word wrap mode', () => {
     const scroller = new VirtualScroller('viewport', async (): Promise<LogLineData[]> => []);
     expect(scroller.getWordWrap()).toBe(false);

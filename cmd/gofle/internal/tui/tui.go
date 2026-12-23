@@ -176,6 +176,10 @@ func RunView(parent context.Context, idx *indexer.FileIndexer, se *search.Search
 	if autoRestore {
 		m.ensureSessionsInitialized()
 		m.restoreSessionTabs()
+		// Each opened tab became active: go back to the one the user left.
+		status := m.status
+		m.switchToSession(0)
+		m.status = status
 	}
 
 	// Mouse capture follows the shared setting; key M toggles it at runtime.

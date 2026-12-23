@@ -541,7 +541,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 filterScroller.setHighlightedLine(matches > 0 ? 0 : null);
                 tab.currentMatchIndex = matches > 0 ? 0 : -1;
             }
-            mainScroller.setSearchQuery(query);
+            mainScroller.setSearchQuery(query, tab.isRegex);
             if (matches > 0 && (tab.searchQuery || tab.secondaryQuery)) resultsPane.openDrawer();
             updateSearchNavState();
             syncSearchClearBtn();
@@ -694,7 +694,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
         mainScroller.setTotalLines(tab.totalLines, tab.id);
-        mainScroller.setSearchQuery(tab.searchQuery);
+        mainScroller.setSearchQuery(tab.searchQuery, tab.isRegex);
         filterScroller.setTotalLines(tab.matchedLines, tab.id + ':f:' + (tab.searchQuery || ''));
         if (tab.autoScroll) {
             mainScroller.scrollToBottom();
@@ -1101,17 +1101,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         (document.getElementById('lvl-w') as HTMLElement).textContent = `W:${stats.W ?? 0}`;
     };
     const refreshLevelStats = async () => {
-        if (!ctx.activeTabId || !ctx.tabs.has(ctx.activeTabId)) return;
-        const tab = ctx.tabs.get(ctx.activeTabId)!;
+        // The active tab can change during the request: keep the id it was made for.
+        const tabId = ctx.activeTabId;
+        if (!tabId || !ctx.tabs.has(tabId)) return;
+        const tab = ctx.tabs.get(tabId)!;
         const sig = `${tab.fileSize}:${tab.totalLines}`;
-        const cached = levelStatsCache.get(ctx.activeTabId);
+        const cached = levelStatsCache.get(tabId);
         if (cached && cached.sig === sig) { renderLevels(cached.stats); return; }
         const api = getApi();
         if (!api?.GetLevelStats) return;
         try {
-            const stats = await api.GetLevelStats(ctx.activeTabId);
-            levelStatsCache.set(ctx.activeTabId, { sig, stats });
-            if (ctx.activeTabId && ctx.tabs.has(ctx.activeTabId)) renderLevels(stats);
+            const stats = await api.GetLevelStats(tabId);
+            levelStatsCache.set(tabId, { sig, stats });
+            if (ctx.activeTabId === tabId) renderLevels(stats);
         } catch (err) {
             console.error('level stats:', err);
             showToast(String((err as any)?.message ?? err), 'error');

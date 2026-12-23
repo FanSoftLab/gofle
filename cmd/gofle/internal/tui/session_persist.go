@@ -154,6 +154,7 @@ func (m *model) restoreSessionTabs() {
 
 	m.ensureSessionsInitialized()
 	current := m.sessionTarget()
+	first := m.activeSession
 	opened := 0
 	var skipped []string
 
@@ -163,28 +164,17 @@ func (m *model) restoreSessionTabs() {
 			continue
 		}
 		// Skip if already open (same path/URL basename or exact match).
-		if sessionAlreadyOpen(m.sessions, target, current) {
+		if i := openSessionIndex(m.sessions, target, current, first); i >= 0 {
+			if m.sessions[i].groupID == "" {
+				m.applySavedGroup(i, tab.GroupID, sess.Groups)
+			}
 			continue
 		}
 		if err := m.openInNewTab(target); err != nil {
 			skipped = append(skipped, filepath.Base(target))
 			continue
 		}
-		// Apply group metadata from the saved session when present.
-		if tab.GroupID != "" && len(m.sessions) > 0 {
-			s := m.sessions[m.activeSession]
-			s.groupID = tab.GroupID
-			for _, g := range sess.Groups {
-				if g.ID == tab.GroupID {
-					s.groupTitle = g.Title
-					s.groupColor = g.Color
-					break
-				}
-			}
-			m.tabGroupID = s.groupID
-			m.tabGroupTitle = s.groupTitle
-			m.tabGroupColor = s.groupColor
-		}
+		m.applySavedGroup(m.activeSession, tab.GroupID, sess.Groups)
 		opened++
 	}
 
@@ -198,23 +188,44 @@ func (m *model) restoreSessionTabs() {
 	m.status = status
 }
 
-func sessionAlreadyOpen(sessions []*fileSession, target, current string) bool {
+// applySavedGroup puts tab i into the saved group groupID ("" = no group).
+func (m *model) applySavedGroup(i int, groupID string, groups []config.SavedGroupItem) {
+	if groupID == "" {
+		return
+	}
+	s := m.sessions[i]
+	s.groupID = groupID
+	for _, g := range groups {
+		if g.ID == groupID {
+			s.groupTitle = g.Title
+			s.groupColor = g.Color
+			break
+		}
+	}
+	if i == m.activeSession {
+		m.tabGroupID, m.tabGroupTitle, m.tabGroupColor = s.groupID, s.groupTitle, s.groupColor
+	}
+}
+
+// openSessionIndex returns the tab that already shows target, or -1. current is
+// the target of tab first.
+func openSessionIndex(sessions []*fileSession, target, current string, first int) int {
 	norm := normalizeTarget(target)
 	if normalizeTarget(current) == norm {
-		return true
+		return first
 	}
-	for _, s := range sessions {
+	for i, s := range sessions {
 		if s == nil {
 			continue
 		}
 		if normalizeTarget(s.target) == norm {
-			return true
+			return i
 		}
 		if s.idx != nil && normalizeTarget(s.idx.FilePath()) == norm {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 func normalizeTarget(s string) string {

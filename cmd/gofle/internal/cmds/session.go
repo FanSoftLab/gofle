@@ -113,11 +113,8 @@ func runSessionRestore(cmd *cobra.Command, _ []string) error {
 	if target == "" {
 		return fmt.Errorf("saved tab has empty path")
 	}
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Restoring %s …\n", target)
-	if len(sess.Tabs) > 1 {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Tip: press Y in the viewer to open the remaining tabs.")
-	}
-	return OpenViewer(cmd, target)
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Restoring %d tab(s) …\n", len(sess.Tabs))
+	return OpenViewerRestore(cmd, target)
 }
 
 func runSessionClear(cmd *cobra.Command, _ []string) error {

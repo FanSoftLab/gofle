@@ -58,6 +58,7 @@ export class VirtualScroller {
   private generation = 0;
   private highlightedLineIndex: number | null = null;
   private currentSearchQuery = '';
+  private currentSearchIsRegex = false;
   private onRowClickCallback?: (index: number, sourceIndex: number) => void;
   private onJumpCallback?: (index: number) => void;
   /** Line of the last scrollToIndex while the user has not scrolled since:
@@ -571,9 +572,11 @@ export class VirtualScroller {
 
   private highlightTerms: { q: string; cls: string; isRegex?: boolean }[] = [];
 
-  public setSearchQuery(query: string) {
-    if (this.currentSearchQuery === query && this.highlightTerms.length === 0) return;
+  public setSearchQuery(query: string, isRegex = false) {
+    if (this.currentSearchQuery === query && this.currentSearchIsRegex === isRegex
+      && this.highlightTerms.length === 0) return;
     this.currentSearchQuery = query;
+    this.currentSearchIsRegex = isRegex;
     this.rehighlightVisibleRows();
     this.scheduleMeasureContentWidth();
   }
@@ -586,6 +589,7 @@ export class VirtualScroller {
 
   private rehighlightVisibleRows() {
     const q = this.currentSearchQuery;
+    const isRegex = this.currentSearchIsRegex;
     const terms = this.highlightTerms;
     const termKey = terms.map((t) => t.q + t.cls).join('|');
     for (const [, node] of this.renderedNodes) {
@@ -594,13 +598,13 @@ export class VirtualScroller {
       const textEl = node.children[1] as HTMLElement | undefined;
       if (!textEl) continue;
       const sourceIndex = node.dataset.sourceIndex || '';
-      const key = `${sourceIndex}\0${q}\0${termKey}`;
+      const key = `${sourceIndex}\0${isRegex ? 'r' : 's'}:${q}\0${termKey}`;
       if (this.rowHighlightKey.get(node) === key) continue;
       if (terms.length > 0) {
-        const all = [{ q, cls: 'search-highlight', isRegex: false }, ...terms].filter((t) => t.q);
+        const all = [{ q, cls: 'search-highlight', isRegex }, ...terms].filter((t) => t.q);
         textEl.innerHTML = LogHighlighter.highlightLineMulti(raw, all);
       } else {
-        textEl.innerHTML = LogHighlighter.highlightLine(raw, q);
+        textEl.innerHTML = LogHighlighter.highlightLine(raw, q, isRegex);
       }
       this.rowHighlightKey.set(node, key);
     }
@@ -1215,12 +1219,12 @@ export class VirtualScroller {
 
     this.rowRawContent.set(rowNode, raw);
     this.rowData.set(rowNode, line);
-    const hlKey = `${sourceIndex}\0${this.currentSearchQuery}`;
+    const hlKey = `${sourceIndex}\0${this.currentSearchIsRegex ? 'r' : 's'}:${this.currentSearchQuery}`;
     if (this.highlightTerms.length > 0) {
-      const all = [{ q: this.currentSearchQuery, cls: 'search-highlight', isRegex: false }, ...this.highlightTerms].filter((t) => t.q);
+      const all = [{ q: this.currentSearchQuery, cls: 'search-highlight', isRegex: this.currentSearchIsRegex }, ...this.highlightTerms].filter((t) => t.q);
       textEl.innerHTML = LogHighlighter.highlightLineMulti(raw, all);
     } else {
-      textEl.innerHTML = LogHighlighter.highlightLine(raw, this.currentSearchQuery);
+      textEl.innerHTML = LogHighlighter.highlightLine(raw, this.currentSearchQuery, this.currentSearchIsRegex);
     }
     this.rowHighlightKey.set(rowNode, hlKey);
 

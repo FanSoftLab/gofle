@@ -300,6 +300,8 @@ func (m *model) openInNewTab(target string) error {
 	m.resetViewerState()
 	m.clearAdvancedFilters()
 	m.seedAdvancedDefaults()
+	// The group belongs to the previous tab.
+	m.tabGroupID, m.tabGroupTitle, m.tabGroupColor = "", "", ""
 	m.lastRemoteCfg = nil
 	m.remoteProto = ""
 	if m.cfg != nil {
