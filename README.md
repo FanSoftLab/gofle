@@ -1,94 +1,120 @@
 <div align="center">
 
-<img src="build/appicon.png" alt="GoFLE" width="96" height="96">
+<img src="build/appicon.png" alt="" width="96" height="96">
 
 # GoFLE
 
-**Go Fast Log Explorer**: a desktop viewer for multi-gigabyte local and remote logs.
+**Open, search and follow multi-gigabyte logs, local or over SSH and FTP.**
 
+A desktop app and a terminal viewer for Linux and Windows. Builds on macOS.
+
+[![Release](https://img.shields.io/github/v/release/FanSoftLab/gofle)](https://github.com/FanSoftLab/gofle/releases/latest)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/FanSoftLab/gofle)](https://go.dev/)
-[![Wails](https://img.shields.io/badge/Wails-v2-df0000)](https://wails.io/)
-[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-555)](#requirements)
 [![Go Report Card](https://goreportcard.com/badge/github.com/FanSoftLab/gofle)](https://goreportcard.com/report/github.com/FanSoftLab/gofle)
 [![License](https://img.shields.io/github/license/FanSoftLab/gofle)](./LICENSE.md)
 
-[Quick start](#quick-start) ·
-[Features](#features) ·
-[SSH & FTP](#remote-logs-ssh--ftp) ·
-[CLI](#cli-companion) ·
+[Install](#install) ·
+[First steps](#first-steps) ·
+[Search](#search) ·
+[Remote logs](#remote-logs-ssh-and-ftp) ·
+[Terminal viewer](#terminal-viewer) ·
 [Build](#building-from-source) ·
-[Docs](https://gofle.dev)
+[Docs](docs/index.md)
 
-<img src="assets/gofle-1.png" alt="GoFLE desktop window: log view with search results pane" width="100%">
+<img src="assets/gui-dark.png" alt="GoFLE window in the dark theme: api.log on the left with matches for the regex timeout|refused highlighted, the list of matching lines on the right" width="100%">
 
 </div>
 
-GoFLE follows the idea of [glogg](https://github.com/nickbnf/glogg), rebuilt in
-**Go** and **Wails v2**. The Go backend indexes, searches and streams files; the UI
-is TypeScript + Vite in a native webview. One codebase runs on Linux, Windows and
-macOS, and the same backend powers a terminal viewer (`gofle_cli`).
+GoFLE (Go Fast Log Explorer) is for logs that are too big for a text editor. It
+reads the file from disk where it is, so a 10 GB log does not need 10 GB of RAM.
+The idea comes from [glogg](https://github.com/nickbnf/glogg); the code is Go and
+[Wails](https://wails.io/).
 
-## Why GoFLE
+## What it does
 
-Production logs are often several gigabytes and keep growing. Text editors stall
-on them, `less` has no multi-file workflow, and web log viewers need an ingestion
-pipeline. GoFLE opens the file in place and keeps memory low.
+- **Opens huge files.** Only line positions stay in memory, about 2.2 bytes per
+  line. The text is read when you scroll to it. `.gz` and `.tar.gz` open directly.
+- **Shows matches next to the log.** Results have their own pane. Click a match to
+  jump to its place in the full file.
+- **Follows live logs**, including files that logrotate renames or truncates.
+- **Reads remote logs** over SSH and FTP/FTPS in the same window as local ones.
+- **Keeps many files in order** with tabs, colored groups and session restore.
+- **Works in the terminal too.** `gofle_cli` shares settings, recent files and
+  search presets with the desktop app.
 
-| Need | How GoFLE handles it |
-| --- | --- |
-| Open huge files | Keeps only a byte-offset index (~2.2 bytes per line); lines are read on demand with `pread` |
-| Scroll smoothly | Virtualized view: only visible rows are in the DOM |
-| Find the signal | Parallel substring / regex search with AND, nearby, level, time and exclude filters |
-| Watch live systems | Follow mode tails local and remote files without reopening them |
-| Work with many files | Tabs, colored groups, session restore, recent files |
-| Reach remote hosts | SSH and FTP/FTPS logs open in the same view as local files |
+The interface is in English and Ukrainian, with light, dark and system themes.
+GoFLE does not edit logs or collect them on a server, and it does not parse JSON fields.
 
-GoFLE reads logs; it does not collect, ship or edit them. Search is line-based,
-with no structured-field parsing.
+## Install
 
-## Quick start
+Download a file from the
+[latest release](https://github.com/FanSoftLab/gofle/releases/latest):
+
+| System | Desktop app | Terminal viewer |
+| --- | --- | --- |
+| Linux x86-64 | `gofle-linux-amd64` | `gofle_*_Linux_x86_64.tar.gz` |
+| Linux ARM64 | [build from source](#building-from-source) | `gofle_*_Linux_arm64.tar.gz` |
+| Windows x86-64 | `gofle-windows-amd64.exe` | `gofle_*_Windows_x86_64.zip` |
+| Windows ARM64 | [build from source](#building-from-source) | `gofle_*_Windows_arm64.zip` |
+| macOS | [build from source](#building-from-source) | [build from source](#building-from-source) |
+
+On Linux, the desktop app needs WebKitGTK 4.1:
 
 ```bash
-git clone https://github.com/FanSoftLab/gofle.git && cd gofle
-./build.sh          # builds inside Docker; no host GTK/WebKit needed
-./gofle             # launch the GUI
-./gofle /var/log/syslog /srv/app/app.log   # or open files directly
+sudo apt install libwebkit2gtk-4.1-0    # Debian / Ubuntu
+curl -LO https://github.com/FanSoftLab/gofle/releases/latest/download/gofle-linux-amd64
+chmod +x gofle-linux-amd64
+./gofle-linux-amd64 /var/log/syslog
 ```
 
-Then:
+On Windows, the desktop app needs the
+[WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+`checksums.txt` in the release has the SHA-256 sums of all files.
 
-1. Open a file with `Ctrl+O`, drag-and-drop, or **Open via SSH** for a remote one.
-2. Type a query (for example `ERROR|WARN`), turn on **Regex** with `Alt+R`.
-3. Jump between matches with `F3` / `Shift+F3`.
-4. Press `F` to follow new lines as they are written.
+## First steps
 
-Press **F1** in the app for the built-in help (Ukrainian / English, searchable).
+1. Open a file with `Ctrl+O`, or drop it on the window.
+2. Press `/`, type `ERROR` and press `Enter`.
+3. Move between matches with `F3` and `Shift+F3`.
+4. Press `F` to follow new lines.
 
-## Features
+`F1` opens the built-in help, `?` shows all shortcuts.
 
-**Viewing**
+<details>
+<summary><b>Main keyboard shortcuts</b></summary>
 
-- Instant open of multi-GB files: one indexing pass, no file content in RAM.
-- Live tail: a background poller appends new lines without a full reload and
-  follows logs that logrotate renames or truncates.
-- `.gz` and `.tar.gz` logs open directly (up to 10 GB unpacked).
-- Tabs with colored groups, drag-to-reorder and session restore.
-- Ukrainian / English UI; light, dark and system themes.
+| Shortcut | Action | Shortcut | Action |
+| --- | --- | --- | --- |
+| `Ctrl+O` | Open files | `/` | Focus search |
+| `Ctrl+R` | Recent files | `F3` / `Shift+F3` | Next / previous match |
+| `Ctrl+W` | Close tab | `Alt+Home` / `Alt+End` | First / last match |
+| `Ctrl+Shift+T` | Reopen closed tab | `Alt+R` | Regex |
+| `Ctrl+Tab` | Next tab | `Alt+C` | Match case |
+| `Ctrl+G` | Go to line | `Alt+I` | Invert match |
+| `F` | Follow | `Ctrl+S` | Save search results |
 
-**Search**
+Full list: [keyboard shortcuts](docs/en/user-guide/keyboard-shortcuts.md).
 
-- Parallel engine across all CPU cores; substring or regex, case, invert.
-- Secondary **AND** / **OR**, **Nearby** (pattern within N lines before/after), **Exclude**,
-  **Levels**, **Time** window, **Range** (whole file, from cursor, line numbers).
-- Context lines around each match, **Top unique** match texts, saved **presets**.
-- Distinct highlight colors for primary, AND, nearby and exclude terms.
-- Export matches (`Ctrl+S`) or the whole file.
+</details>
 
-**Remote and other modes**
+## Search
 
-- SSH and FTP/FTPS streaming with host-key and certificate pinning.
-- Recent list shared between GUI and CLI; credentials encrypted at rest.
-- Terminal viewer (`gofle_cli`) on the same backend.
+<img src="assets/gui-light.png" alt="GoFLE window in the light theme: a search for connection refused AND attempt=1, with the results below the log" width="100%">
+
+Search for plain text or a regular expression. All CPU cores share the work, and
+results appear while the scan is still running. Then narrow the list down:
+
+| Filter | Keeps |
+| --- | --- |
+| **AND / OR** | Lines that also match, or match instead, a second pattern |
+| **Nearby** | Matches with another pattern within N lines |
+| **Levels** | Only the chosen levels, for example ERROR and WARN |
+| **Time** | Lines with a timestamp in the given window |
+| **Exclude** | Lines without the patterns you list |
+| **Range** | The whole file, from the cursor, or between two line numbers |
+
+You can also show context lines around each match, count the most frequent match
+texts (**Top**), save a set of filters as a **preset**, and export the matches.
 
 <details>
 <summary><b>Search pipeline and per-filter cost</b></summary>
@@ -124,44 +150,34 @@ advanced filters give plain primary + AND search.
 
 </details>
 
-## Remote logs (SSH & FTP)
+## Remote logs (SSH and FTP)
 
-Both transports implement one contract in `pkg/remote`: copy the remote file to a
-local temp file and keep appending to it. The indexer then treats it like any
-local file, so search and tail behave the same everywhere. A URL of either scheme
-opens in the GUI (**Open via SSH** also accepts `ftp://`) and in the CLI.
+Click **Open remote log** (the cloud icon) and enter a host, or pass a URL to the terminal viewer:
+`gofle_cli ssh://deploy@logs.example.com/var/log/app.log`. GoFLE copies the file to a
+local temp file and keeps adding new lines, so search and follow work as usual.
 
 | | SSH (`ssh://`) | FTP / FTPS (`ftp://`) |
 | --- | --- | --- |
-| Auth | Password or private key (+ passphrase) | Password |
-| Tail interval | Streamed (`tail -c +N -f`) | 30 s |
-| Trust store | `known_hosts` (OpenSSH format) | `ftp_certs` (`host:port <sha256>`) |
-| TLS | n/a | `none`, `explicit` (`AUTH TLS`), `implicit` |
+| Sign-in | Password or private key | Password |
+| New lines | Streamed as they are written | Checked every 30 s |
+| Encryption | Always | None, `explicit` or `implicit` TLS |
 
-An unknown host key or certificate is shown with its SHA-256 fingerprint and is
-saved only after you confirm it. A key or certificate that changes after you
-trust it is rejected as a possible MITM.
+The first time you connect, GoFLE shows the SHA-256 fingerprint of the host key or
+certificate and asks you to confirm it. If it changes later, GoFLE refuses to connect.
 
-## CLI companion
+## Terminal viewer
 
-`gofle_cli` opens local, `ssh://` and `ftp://` logs in a terminal viewer built
-with Bubbletea, or dumps a remote file to stdout. It shares recent files,
-search presets, settings and the saved session with the GUI.
-
-<div align="center">
-<img src="assets/gofle-2.png" alt="gofle_cli terminal viewer with search results" width="100%">
-</div>
+<img src="assets/tui.png" alt="gofle_cli in a terminal: tabs on top, the log on the left and matches for timeout or refused on the right" width="100%">
 
 ```bash
-gofle_cli /var/log/syslog                                    # interactive viewer
-gofle_cli ssh deploy@10.0.0.5 --remote /var/log/app.log      # stream over SSH
-gofle_cli ssh host --remote /var/log/x.log --dump | grep error
-gofle_cli ftp host --tls explicit                            # browse, then open
-gofle_cli recent                                             # shared recent list
+gofle_cli /var/log/syslog                                      # open a file
+gofle_cli ssh deploy@logs.example.com                          # browse the server, pick a file
+gofle_cli ssh deploy@logs.example.com --remote /var/log/app.log --dump | grep error
+gofle_cli recent                                               # recent files
 ```
 
-There is no `--password` flag: the CLI prompts for passwords without echo, so they
-never reach shell history or the process list.
+Press `?` in the viewer for help. The CLI asks for passwords without showing them
+and has no `--password` flag, so passwords stay out of the shell history.
 
 <details>
 <summary><b>All commands and flags</b></summary>
@@ -231,18 +247,6 @@ Root targets (`gofle_cli <file>`, `gofle_cli ssh://…`) always open the viewer.
 
 </details>
 
-## Keyboard shortcuts
-
-| Shortcut | Action | Shortcut | Action |
-| --- | --- | --- | --- |
-| `Ctrl+O` | Open file(s) | `Alt+C` | Match case |
-| `Ctrl+R` | Recent files | `Alt+R` | Regex |
-| `Ctrl+G` | Go to line | `Alt+I` | Invert match |
-| `Ctrl+S` | Save search results | `F3` / `Alt+↓` | Next match |
-| `/` | Focus search | `Shift+F3` / `Alt+↑` | Previous match |
-| `F` | Follow / tail | `Alt+Home` / `Alt+End` | First / last match |
-| `F1` | Help | | |
-
 ## Configuration
 
 | Platform | Config directory |
@@ -276,18 +280,6 @@ Details and reporting: [SECURITY.md](SECURITY.md).
 
 ## Building from source
 
-### Requirements
-
-- Go 1.27+, Node.js 18+ with npm
-- Wails CLI v2: `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
-- Linux: CGO and GTK/WebKit dev packages
-  ```bash
-  sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev  # Debian/Ubuntu
-  sudo dnf install gtk3-devel webkit2gtk4.1-devel gcc pkgconf-pkg-config                 # Fedora
-  ```
-- macOS: `xcode-select --install`
-- Windows: [Wails prerequisites](https://wails.io/docs/gettingstarted/installation/#windows) (C compiler, WebView2)
-
 ### Docker build (recommended)
 
 `build.sh` builds the GUI and CLI inside a container, so the host needs only Docker.
@@ -308,7 +300,19 @@ Details and reporting: [SECURITY.md](SECURITY.md).
 | `-v` | SemVer, e.g. `2.1.0` | from git |
 | `-run-tests`, `-no-cache`, `-h` | flags | off |
 
-### Local Wails build
+### Build without Docker
+
+You need:
+
+- Go 1.27+, Node.js 18+ with npm
+- Wails CLI v2: `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
+- Linux: CGO and GTK/WebKit dev packages
+  ```bash
+  sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev  # Debian/Ubuntu
+  sudo dnf install gtk3-devel webkit2gtk4.1-devel gcc pkgconf-pkg-config                 # Fedora
+  ```
+- macOS: `xcode-select --install`
+- Windows: [Wails prerequisites](https://wails.io/docs/gettingstarted/installation/#windows) (C compiler, WebView2)
 
 ```bash
 cd frontend && npm install && npm run build && cd ..
@@ -342,32 +346,12 @@ sudo ./scripts/uninstall.sh --system
 
 </details>
 
-<details>
-<summary><b>Releasing (maintainers)</b></summary>
-
-Releases are built on a local machine for Linux and Windows (amd64 / arm64).
-macOS is not released, because the Wails GUI cannot be cross-compiled for it
-from Linux. `build.sh` produces CLI and GUI binaries in `dist/`; GoReleaser packs
-the prebuilt CLI, adds the GUI as extra files, writes checksums and publishes the
-release. `scripts/release.sh` checks that both `gofle_cli-*` and `gofle-*` exist
-first, and that the shipped license texts are current.
-
-```bash
-export GITHUB_TOKEN=ghp_…                 # classic PAT, scope: repo
-./scripts/release.sh v2.1.0               # build + package + publish
-./scripts/release.sh v2.1.0 --snapshot    # no publish
-./scripts/release.sh v2.1.0 --skip-build  # package the existing dist/
-```
-
-Config: `.goreleaser.yaml`. After a `go.mod` change, refresh the third-party
-license texts with `scripts/collect-licenses.sh`.
-
-</details>
+Maintainers: see [how to make a release](docs/en/contributing/releasing.md).
 
 ## Architecture
 
-The Go `App` is bound to the webview through Wails; the frontend calls its methods
-via the generated `wailsjs` bridge.
+The desktop app and the terminal viewer use the same Go packages. The desktop UI is
+TypeScript in a native webview and calls Go through Wails.
 
 ```mermaid
 flowchart LR
@@ -385,7 +369,7 @@ flowchart LR
         SSH[pkg/ssh]
         FTP[pkg/ftp]
     end
-    UI -- "wailsjs bridge / HTTP + WS" --> APP
+    UI -- "wailsjs bridge" --> APP
     APP --> IDX
     APP --> SRCH --> IDX
     APP --> CFG
