@@ -69,6 +69,9 @@ release:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  # The same files as release.extra_files: the sums cover every release asset.
+  extra_files:
+    - glob: ".goreleaser/staging/gofle-*"
 
 changelog:
   sort: asc
