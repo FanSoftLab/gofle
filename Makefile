@@ -2,7 +2,7 @@
 #
 # These targets shell out to golangci-lint (https://golangci-lint.run).
 # Install it with:
-#   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.6.0
+#   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 #
 # CGO note: Wails v2 pulls a C toolchain, so golangci-lint type-checks need
 # gcc (or your platform's C compiler) and CGO_ENABLED=1.
@@ -20,7 +20,7 @@ lint:
 lint-fix:
 	$(GOLANGCI) run --fix $(PKGS)
 
-# Format with the configured formatters (gofmt + gofumpt).
+# Format with the configured formatters (gofmt).
 fmt:
 	$(GOLANGCI) fmt $(PKGS)
 
