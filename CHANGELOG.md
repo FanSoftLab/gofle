@@ -4,12 +4,50 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.2] - 2026-12-28
+
+### Added
+
+- **Complete documentation in Ukrainian** in `docs/uk`. Pages in both languages now
+  match the current commands, keys and settings.
 
 ### Fixed
 
 - **The CLI no longer prints "interrupted, winding down" on a normal exit.** The
   message sometimes appeared after a command had finished.
+- **A silent FTP server no longer hangs the app.** Connecting stops after 30 s
+  and can be cancelled. Directory listings over SSH and FTP stop after 60 s.
+- **The desktop app and the CLI keep each other's changes.** Saving settings in
+  one no longer removes recent files, input history and settings that the other
+  saved meanwhile.
+- **A lost master key is not replaced silently.** If the OS credential store no
+  longer has the key, GoFLE logs a warning and keeps the stored passwords
+  untouched. Delete `secret.keyring` to start with a new key.
+- **IPv6 servers.** `ssh://[::1]/path` and addresses such as `::1` in the
+  connect form work.
+- **A slow tab no longer delays the others.** Following continues in the other
+  tabs during a long search in one of them.
+- **SSH tail after a rotation** could stop with an internal error.
+- **`gofle ftp --help` and the connect form show the real TLS default.** An FTP
+  login saved without a TLS mode is opened with explicit FTPS, not plain FTP.
+- **`install.sh`** passes `--interactive` to sudo only when it was given, and
+  `install.sh` and `update.sh` report a missing binary.
+
+### Changed
+
+- **Regex highlighting runs in the Go backend.** A pattern such as `(a+)+$` could
+  freeze the window.
+- **The highlight cache is limited by size**, not by the number of lines.
+- **`gofle.log` is limited to 5 MB.** The previous part is kept as `gofle.log.1`.
+
+### Security
+
+- **The CLI does not use another user's saved password.** `ssh://bob@host` used
+  the login saved for `alice@host`, and the terminal viewer could pick a login of
+  another host with a similar name.
+- **A password saved for FTPS is not sent over plain FTP.**
+- **SSH directory listings are limited to 64 MB**, so that a server cannot fill
+  the memory.
 
 ## [2.2.1] - 2026-12-23
 
@@ -43,8 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CLI companion (`gofle`).** A terminal companion that reuses the Go backend to
   open a log — local, or over `ssh://` / `ftp://` — in an interactive Bubbletea
   viewer. Commands: `gofle [target]`, `gofle version`, `gofle ssh [flags] <host>`,
-  `gofle ftp [flags] <host>`, and `gofle list` / `gofle list open <n>` /
-  `gofle list clear` (recent files shared with the GUI).
+  `gofle ftp [flags] <host>`, and `gofle recent` / `gofle recent open <n>` /
+  `gofle recent clear` (recent files shared with the GUI).
 - **FTP / FTPS transport.** Files can now be opened over `ftp://` as well as
   `ssh://`. FTPS (explicit/implicit) pins the server certificate in the
   `ftp_certs` trust store; an unknown certificate is confirmed before trust, and
@@ -96,7 +134,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   heights, so the step stays the same with word wrap and in very large files.
   Only visible rows block a frame; rows outside the view load in the
   background.
-
 - **Faster search with many matches in the desktop app.** Results are no longer
   copied several times, and progress events are limited to ten per second.
   Changing only filters or the AND pattern reuses the previous scan.
@@ -176,13 +213,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   GoFLE now reports an error and keeps the file.
 - **Highlighting of the second, Nearby and exclude patterns** could break the
   line when the pattern matched HTML markup such as `span` or `amp`.
-
 - **Window froze on files with multi-megabyte lines.** With word wrap on, a
   line of 1 MB or more (for example in a `.jsonl` session log) blocked the UI
   for minutes, also when such a tab was restored at startup. A row now shows
   at most 64 KB of the line, followed by a `… +N MB` marker. Copy still copies
   the full line.
-
 - **CLI no longer writes FTPS certificate pins into the SSH `known_hosts`.**
   The TUI, `gofle open`, `gofle ftp` and `gofle recent` pinned FTPS
   certificates in `known_hosts`; one such line made every later SSH connection
@@ -233,7 +268,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not close in time.
 - **Go 1.27.5**, which fixes GO-2026-7052 (`net/http`) and GO-2026-7038
   (`encoding/json`).
-
 - **Help window links open in the system browser.** Links on the Licenses page
   had no handler, so a click could load a third-party page inside the app
   window, next to the backend bindings. They now go to the system browser (web
@@ -288,10 +322,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remote log streaming over SSH with host-key verification (known_hosts).
 - AES-GCM encryption of stored SSH secrets at rest.
 - Session restore, search-pane layout persistence, and per-item input-history management.
-
-### Changed
-
-### Fixed
 
 ### Security
 
