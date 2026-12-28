@@ -4,6 +4,7 @@ import (
 	"GoFLE/cmd/gofle/internal/shared"
 	"GoFLE/pkg/config"
 	"GoFLE/pkg/indexer"
+	"GoFLE/pkg/remote"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -362,7 +363,7 @@ func renderRecentList(items []config.RecentFileItem, cursor, top, maxItems int) 
 		if it.IsSSH && it.SSH != nil {
 			// No username/credentials in the listing — connection details stay
 			// in the encrypted summary and are resolved at open time.
-			label = fmt.Sprintf("%s:%d%s", it.SSH.Host, it.SSH.Port, it.SSH.RemoteFilePath)
+			label = remote.HostPort(it.SSH.Host, it.SSH.Port) + it.SSH.RemoteFilePath
 		}
 		label = safeText(label)
 
@@ -751,7 +752,7 @@ func sanitizeLogDisplay(s string) string {
 
 	// Fast path: pure printable ASCII.
 	clean := true
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 
 		if c >= 0x20 && c < 0x7f {
@@ -1410,7 +1411,7 @@ func (m model) helpView() string {
 		helpKey("Tab", "focus other pane"),
 		helpKey("f", "follow / tail"),
 	)
-	select_ := helpSection("Select & export",
+	selectRows := helpSection("Select & export",
 		helpKey("v", "select lines"),
 		helpKey("c", "copy selection"),
 		helpKey("e", "export to file"),
@@ -1460,7 +1461,7 @@ func (m model) helpView() string {
 	if w >= 100 {
 		// Two-column layout: left = nav+search+view, right = select+tabs+other
 		left := append(append(nav, search...), view...)
-		right := append(append(append(select_, tabs...), other...), mouse...)
+		right := append(append(append(selectRows, tabs...), other...), mouse...)
 		// Pad shorter side
 		for len(left) < len(right) {
 			left = append(left, "")
@@ -1478,7 +1479,7 @@ func (m model) helpView() string {
 		body = append(body, nav...)
 		body = append(body, search...)
 		body = append(body, view...)
-		body = append(body, select_...)
+		body = append(body, selectRows...)
 		body = append(body, tabs...)
 		body = append(body, other...)
 		body = append(body, mouse...)

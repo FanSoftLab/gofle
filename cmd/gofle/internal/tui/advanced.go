@@ -419,7 +419,7 @@ func (m *model) openTopUnique() {
 	counts := make(map[string]int, 256)
 	n := min(len(src), maxScan)
 	opts := m.effectiveSearchOptions()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		ln := src[i]
 		txt, err := m.idx.GetLine(ln)
 		if err != nil {

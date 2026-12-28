@@ -34,9 +34,9 @@ func redactSummary(s *config.SSHConfigSummary) *config.SSHConfigSummary {
 // secretTarget is the part of a connection request that identifies a login,
 // with pointers to the secrets to fill.
 type secretTarget struct {
-	protocol, host, username, authType, keyPath string
-	port                                        int
-	password, keyPassphrase                     *string
+	protocol, host, username, authType, keyPath, tlsMode string
+	port                                                 int
+	password, keyPassphrase                              *string
 }
 
 func (t secretTarget) needs() (pw, pp bool) {
@@ -56,7 +56,8 @@ func (t secretTarget) matches(s *config.SSHConfigSummary) bool {
 		protoOrSSH(s.Protocol) == protoOrSSH(t.protocol) &&
 		s.Username == t.username &&
 		s.AuthType == t.authType &&
-		s.KeyPath == t.keyPath
+		s.KeyPath == t.keyPath &&
+		!config.IsTLSDowngrade(t.protocol, s.TLSMode, t.tlsMode)
 }
 
 func protoOrSSH(p string) string {
@@ -130,7 +131,7 @@ func (a *App) fillSSHConfigSecrets(c *SSHConfig) {
 
 func (a *App) fillRemoteConfigSecrets(c *remote.Config) {
 	a.fillStoredSecrets(secretTarget{
-		protocol: c.Protocol, host: c.Host, port: c.Port, username: c.Username,
+		protocol: c.Protocol, tlsMode: c.TLSMode, host: c.Host, port: c.Port, username: c.Username,
 		authType: c.AuthType, keyPath: c.KeyPath, password: &c.Password, keyPassphrase: &c.KeyPassphrase,
 	}, "")
 }
@@ -141,7 +142,7 @@ func (a *App) fillSummarySecrets(s *config.SSHConfigSummary, tabID string) {
 	}
 
 	a.fillStoredSecrets(secretTarget{
-		protocol: s.Protocol, host: s.Host, port: s.Port, username: s.Username,
+		protocol: s.Protocol, tlsMode: s.TLSMode, host: s.Host, port: s.Port, username: s.Username,
 		authType: s.AuthType, keyPath: s.KeyPath, password: &s.Password, keyPassphrase: &s.KeyPassphrase,
 	}, tabID)
 	s.HasPassword, s.HasKeyPassphrase = false, false

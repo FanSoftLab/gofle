@@ -640,7 +640,7 @@ func TestModelOnlyMatchesFilterView(t *testing.T) {
 	// The filter view renders exactly len(matches) non-empty body rows; the
 	// rest of the pane holds only the scrollbar track.
 	n := 0
-	for _, row := range strings.Split(m.bodyView().body, "\n") {
+	for row := range strings.SplitSeq(m.bodyView().body, "\n") {
 		if strings.TrimRight(stripANSI(row), " │┃") != "" {
 			n++
 		}
@@ -1504,7 +1504,7 @@ func TestRecentPickerScrollsOnSmallTerminal(t *testing.T) {
 	}
 
 	// Move down past the first window.
-	for i := 0; i < slots+3; i++ {
+	for i := range slots + 3 {
 		m.recentCursor = i
 		m.ensureRecentVisible()
 	}
@@ -1574,7 +1574,7 @@ func TestStandaloneRecentPickerScrolls(t *testing.T) {
 
 	nm, _ := rp.Update(tea.KeyMsg{Type: tea.KeyDown})
 	rp = nm.(recentPickerModel)
-	for i := 0; i < slots+2; i++ {
+	for range slots + 2 {
 		nm, _ = rp.Update(tea.KeyMsg{Type: tea.KeyDown})
 		rp = nm.(recentPickerModel)
 	}

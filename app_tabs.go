@@ -313,7 +313,7 @@ func (a *App) GetLogLines(tabID string, start, count int64) ([]LogLineResponse, 
 // a regular expression. When the Regex toggle is on but the query is a plain
 // literal, we demote to substring search (~20× faster on large files).
 func looksLikeRegex(q string) bool {
-	for i := 0; i < len(q); i++ {
+	for i := range len(q) {
 		switch q[i] {
 		case '.', '*', '+', '?', '|', '(', ')', '[', ']', '{', '}', '^', '$', '\\':
 			return true
@@ -438,8 +438,8 @@ func (a *App) GetFilteredLines(tabID string, start, count int64) ([]LogLineRespo
 
 				for k := i; k < j; k++ {
 					lineIdx := indices[k]
-					content := ""
 
+					var content string
 					if t < len(items) && items[t].Index == lineIdx {
 						content = items[t].Content
 						t++

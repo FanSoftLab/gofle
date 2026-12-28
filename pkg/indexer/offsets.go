@@ -150,7 +150,7 @@ func offMeta(kind uint32, idx int) uint32 {
 		panic("indexer: offset table exceeds 2^30 blocks")
 	}
 
-	return kind<<offKindShift | uint32(idx) //nolint:gosec // bounded above
+	return kind<<offKindShift | uint32(idx)
 }
 
 // clip releases spare capacity.

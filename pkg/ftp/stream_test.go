@@ -243,7 +243,7 @@ func waitMirror(t *testing.T, s *Streamer, want []byte) {
 func startTail(t *testing.T, srv *fakeFTP) *Streamer {
 	t.Helper()
 
-	client, err := connect(srv.config())
+	client, err := connect(context.Background(), srv.config())
 	if err != nil {
 		t.Fatal(err)
 	}

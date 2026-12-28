@@ -1649,11 +1649,7 @@ func remoteTargetFromRecent(item config.RecentFileItem) string {
 		b.WriteString("@")
 	}
 
-	b.WriteString(item.SSH.Host)
-
-	if item.SSH.Port != 0 {
-		fmt.Fprintf(&b, ":%d", item.SSH.Port)
-	}
+	b.WriteString(remote.URLHost(item.SSH.Host, item.SSH.Port))
 
 	p := item.SSH.RemoteFilePath
 	if p == "" {

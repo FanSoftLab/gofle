@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"GoFLE/cmd/gofle/internal/shared"
 	"GoFLE/pkg/config"
 	"GoFLE/pkg/ftp"
 	"GoFLE/pkg/indexer"
@@ -221,13 +222,9 @@ func findRecentSummaryForTarget(cfg *config.AppConfig, target string) *config.SS
 		if remoteTargetFromRecent(it) == target {
 			return it.SSH
 		}
-		// Also match by host+path when schemes differ only by default port.
-		if it.SSH.Host != "" && strings.Contains(target, it.SSH.Host) &&
-			it.SSH.RemoteFilePath != "" && strings.Contains(target, it.SSH.RemoteFilePath) {
-			return it.SSH
-		}
 	}
-	return nil
+	// Another spelling of the same target, such as one without the port.
+	return shared.FindRecentRemote(cfg, target)
 }
 
 // enterRemoteMode opens the protocol-agnostic remote connect form, focusing the
@@ -825,11 +822,14 @@ func (m *model) openRemoteCmd(cfg remote.Config) tea.Cmd {
 		}
 
 		return remoteOpenedMsg{
-			cfg:     cfg,
-			idx:     idx,
-			se:      search.NewSearchEngine(idx),
-			cleanup: func() { _ = s.Close() },
-			status:  fmt.Sprintf("opened %s %s", cfg.Protocol, cfg.RemoteFilePath),
+			cfg: cfg,
+			idx: idx,
+			se:  search.NewSearchEngine(idx),
+			cleanup: func() {
+				_ = idx.Close()
+				_ = s.Close()
+			},
+			status: fmt.Sprintf("opened %s %s", cfg.Protocol, cfg.RemoteFilePath),
 		}
 	}
 }

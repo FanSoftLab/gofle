@@ -192,8 +192,8 @@ if [ "$NO_BUILD" = false ]; then
 fi
 
 # Find new binaries after build
-BIN_SRC="$(find_binary "$APP")"
-CLI_BIN_SRC="$(find_binary "$CLI_APP")"
+BIN_SRC="$(find_binary "$APP")" || true
+CLI_BIN_SRC="$(find_binary "$CLI_APP")" || true
 
 # Get new version (use CLI binary since GUI doesn't expose --version)
 NEW_VERSION="$(get_version_from_cli "$CLI_BIN_SRC")"

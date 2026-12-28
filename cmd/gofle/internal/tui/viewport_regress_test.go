@@ -34,7 +34,7 @@ func appendToLog(t *testing.T, m model, s string) {
 
 func filledRows(body string) int {
 	n := 0
-	for _, r := range strings.Split(body, "\n") {
+	for r := range strings.SplitSeq(body, "\n") {
 		if strings.TrimSpace(r) != "" {
 			n++
 		}

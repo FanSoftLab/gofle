@@ -403,7 +403,7 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts []LevelCount, run *levelTotals, startOffset, limit int64, path string) ([]LevelCount, error) {
 	reader, ok := indexReaderPool.Get().(*bufio.Reader)
 	if !ok {
-		return levelCounts, fmt.Errorf("pool returned unexpected type")
+		return levelCounts, errors.New("pool returned unexpected type")
 	}
 	reader.Reset(r)
 	defer indexReaderPool.Put(reader)

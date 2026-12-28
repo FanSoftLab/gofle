@@ -185,7 +185,7 @@ func (a *App) RestoreTab(item config.SavedTabItem) (*FileStatsResponse, error) {
 			KeyPassphrase:  summary.KeyPassphrase,
 			RemoteFilePath: summary.RemoteFilePath,
 		}
-		sshPathDisplay := fmt.Sprintf("ssh://%s:%d%s", sshCfg.Host, sshCfg.Port, sshCfg.RemoteFilePath)
+		sshPathDisplay := remotePathDisplay(remote.ProtocolSSH, sshCfg.Host, sshCfg.Port, sshCfg.RemoteFilePath)
 
 		return a.openSSHStream(sshCfg, sshPathDisplay, &summary, item.ID)
 	}

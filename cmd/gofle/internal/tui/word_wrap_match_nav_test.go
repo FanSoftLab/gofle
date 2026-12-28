@@ -16,7 +16,6 @@ func TestWordWrapMatchNavigation(t *testing.T) {
 	// others are short. Matches on both long and short lines.
 	lines := make([]string, 120)
 	for i := range lines {
-		//nolint:gocritic // simple test fixture setup
 		switch i % 5 {
 		case 0:
 			lines[i] = fmt.Sprintf("LONG-%03d %s", i, strings.Repeat("payload-", 40))
@@ -171,7 +170,6 @@ func TestStepMatchWithWrap(t *testing.T) {
 func TestGotoMatchWithWrap(t *testing.T) {
 	lines := make([]string, 50)
 	for i := range lines {
-		//nolint:gocritic // simple test fixture setup
 		switch i % 5 {
 		case 0:
 			lines[i] = fmt.Sprintf("LONG-%03d %s", i, strings.Repeat("payload-", 40))

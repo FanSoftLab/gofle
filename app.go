@@ -103,6 +103,9 @@ type TabState struct {
 	// less frequently so the 500 ms ticker doesn't waste CPU re-statting files
 	// that never change, while an active tab is polled every tick.
 	pollSkip int
+	// polling is set while a poll of this tab runs, so that a slow one is not
+	// started twice.
+	polling atomic.Bool
 	// statsMu serializes GetLevelStats for this tab and guards levels. It is
 	// deliberately separate from mu: the counting pass reads the whole file on
 	// its first run, and blocking rename/close/poll bookkeeping for that long
@@ -292,7 +295,7 @@ func (a *App) Startup(ctx context.Context) {
 						}
 					}()
 
-					a.pollFileUpdates()
+					a.startPolls()
 				}()
 			case <-a.stopTicker:
 				return

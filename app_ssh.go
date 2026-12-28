@@ -3,6 +3,7 @@ package main
 import (
 	"GoFLE/pkg/config"
 	"GoFLE/pkg/indexer"
+	"GoFLE/pkg/remote"
 	"GoFLE/pkg/search"
 	"GoFLE/pkg/ssh"
 	"context"
@@ -61,7 +62,7 @@ func (a *App) OpenSSHFile(sshCfg SSHConfig) (*FileStatsResponse, error) {
 		return nil, fmt.Errorf("ssh connection rate limited: %w", err)
 	}
 
-	sshPathDisplay := fmt.Sprintf("ssh://%s:%d%s", sshCfg.Host, sshCfg.Port, sshCfg.RemoteFilePath)
+	sshPathDisplay := remotePathDisplay(remote.ProtocolSSH, sshCfg.Host, sshCfg.Port, sshCfg.RemoteFilePath)
 
 	// 1 tab = 1 file: reopening the same remote file focuses the existing tab
 	// (and avoids opening a second SSH connection / temp file).
@@ -143,7 +144,7 @@ func (a *App) AcceptSSHHost(host string) (*FileStatsResponse, error) {
 
 	slog.Info("ssh: user trusted host key", "host", host)
 
-	sshPathDisplay := fmt.Sprintf("ssh://%s:%d%s", cfg.Host, cfg.Port, cfg.RemoteFilePath)
+	sshPathDisplay := remotePathDisplay(remote.ProtocolSSH, cfg.Host, cfg.Port, cfg.RemoteFilePath)
 	sshSummary := newSSHSummary(cfg)
 
 	stats, err := a.openSSHStream(cfg, sshPathDisplay, sshSummary, "")

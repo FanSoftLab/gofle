@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -56,7 +57,7 @@ func ExampleHostKeyUnknownError() {
 func ExampleHostKeyMismatchError() {
 	err := &HostKeyMismatchError{
 		Host: "example.com",
-		Err:  fmt.Errorf("key mismatch"),
+		Err:  errors.New("key mismatch"),
 	}
 	fmt.Printf("Host: %s\n", err.Host)
 	fmt.Printf("Error: %s\n", err.Error())

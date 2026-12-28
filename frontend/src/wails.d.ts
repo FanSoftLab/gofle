@@ -32,6 +32,7 @@ declare global {
                     GetSettings(): Promise<{ theme: string; language: string; save_tabs_exit: boolean; search_pane_height: number }>;
                     SaveSearchPaneHeight(height: number): Promise<void>;
                     GetSearchPaneHeight(): Promise<number>;
+                    HighlightRegex(pattern: string, lines: string[]): Promise<number[][]>;
                     ValidateRegex(pattern: string): Promise<{ is_valid: boolean; error_message: string }>;
                     SaveSearchResults(tabID: string): Promise<string>;
                     SaveFullLogAs(tabID: string): Promise<string>;

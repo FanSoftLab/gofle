@@ -246,7 +246,7 @@ func TestPinnedConnVerifierRunsOnResumedSession(t *testing.T) {
 				defer func() { _ = c.Close() }()
 
 				// Write one byte so the client reads the TLS 1.3 session ticket.
-				if tc, ok := c.(*tls.Conn); ok && tc.Handshake() == nil {
+				if tc, ok := c.(*tls.Conn); ok && tc.HandshakeContext(t.Context()) == nil {
 					_, _ = tc.Write([]byte{1})
 				}
 			}()
@@ -261,13 +261,13 @@ func TestPinnedConnVerifierRunsOnResumedSession(t *testing.T) {
 	}
 
 	cfg := &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec // test: the pin under test replaces chain verification
+		InsecureSkipVerify: true,
 		VerifyConnection:   pinnedConnVerifier(newCertVerifier(store, host)),
 		ClientSessionCache: tls.NewLRUClientSessionCache(0),
 	}
 
 	dial := func() (bool, error) {
-		c, err := tls.Dial("tcp", ln.Addr().String(), cfg)
+		c, err := (&tls.Dialer{Config: cfg}).DialContext(t.Context(), "tcp", ln.Addr().String())
 		if err != nil {
 			return false, err
 		}
@@ -276,7 +276,9 @@ func TestPinnedConnVerifierRunsOnResumedSession(t *testing.T) {
 		buf := make([]byte, 1)
 		_, _ = c.Read(buf)
 
-		return c.ConnectionState().DidResume, nil
+		tc, ok := c.(*tls.Conn)
+
+		return ok && tc.ConnectionState().DidResume, nil
 	}
 
 	if _, err := dial(); err != nil {

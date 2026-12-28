@@ -568,10 +568,7 @@ func (m model) remainingVisualRows() int {
 		wr := max(m.wrapRows(ln), 1)
 		start := 0
 		if ln == m.top {
-			start = min(m.topWrap, wr)
-			if start < 0 {
-				start = 0
-			}
+			start = max(min(m.topWrap, wr), 0)
 		}
 		rows += wr - start
 		if rows >= capN {

@@ -16,7 +16,7 @@ func init() {
 	FTPCmd.Flags().Bool("view", false, "open the streamed file in the interactive terminal viewer (default)")
 	FTPCmd.Flags().Bool("dump", false, "print the streamed file to stdout instead of opening the viewer")
 	FTPCmd.Flags().Bool("insecure-accept-host-key", false, "trust an unknown FTPS certificate instead of aborting")
-	FTPCmd.Flags().String("tls", "", "FTP transport security: \"\" (plain), \"explicit\" or \"implicit\"")
+	FTPCmd.Flags().String("tls", "", "FTP transport security: \"explicit\" (default), \"implicit\" or \"none\" (plain FTP)")
 }
 
 // FTPCmd connects to a remote host over FTP/FTPS, streams a log file locally, and
@@ -53,11 +53,11 @@ does not appear in shell history). An unknown FTPS certificate
   # dump to stdout (for piping)
   gofle ftp user@host --remote /var/log/sys.log --dump
 
-  # FTPS explicit + browse directory
-  gofle ftp --host host -u user --tls explicit
+  # browse directory
+  gofle ftp --host host -u user
 
   # FTPS implicit + dump
-  gofle ftp user@host --tls implicit --remote /var/log/x.log --dump`,
+  gofle ftp user@host --port 990 --tls implicit --remote /var/log/x.log --dump`,
 }
 
 func runFTP(cmd *cobra.Command, args []string) error {

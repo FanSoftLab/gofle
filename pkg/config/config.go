@@ -17,6 +17,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -207,6 +208,14 @@ type AppConfig struct {
 	// guarded by Mu together with RecentFiles.
 	recentFileCache      []RecentFileItem
 	recentFileCacheValid bool
+
+	// recentSeen and historySeen describe the files as this process last read or
+	// wrote them. The GUI and the CLI share the config directory, so a change
+	// starts from the file when the other one has written it (syncRecent).
+	recentSeen, historySeen os.FileInfo
+	// settingsBase is settings.json as this process last loaded or saved it;
+	// persistSettings writes only what differs from it.
+	settingsBase map[string]json.RawMessage
 
 	// saveTimer implements debounced auto-save so rapid UI updates coalesce
 	// into a single disk write.
@@ -433,6 +442,7 @@ func LoadConfig() (*AppConfig, error) {
 	}
 
 	cfg.loadSettings()
+	cfg.settingsBase = cfg.settingsMap()
 	cfg.loadRecent()
 	cfg.loadSavedSession()
 	cfg.loadHistory()
@@ -591,7 +601,55 @@ func (c *AppConfig) loadSettings() {
 	}
 }
 
+// settingsMap returns the current settings by JSON key.
+func (c *AppConfig) settingsMap() map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+
+	data, err := json.Marshal(c.settingsOnDisk())
+	if err == nil {
+		err = json.Unmarshal(data, &m)
+	}
+
+	if err != nil {
+		slog.Warn("cannot encode settings", "err", err)
+	}
+
+	return m
+}
+
+// persistSettings writes settings.json. Settings that this process did not
+// change keep the value from the file: another process may have changed them.
 func (c *AppConfig) persistSettings() error {
+	path := filepath.Join(c.configDir, settingsFileNm)
+	ours := c.settingsMap()
+	merged := maps.Clone(ours)
+
+	var disk map[string]json.RawMessage
+	if data, err := os.ReadFile(path); err == nil && c.settingsBase != nil { //nolint:gosec // path inside the config dir
+		_ = json.Unmarshal(data, &disk) // a corrupt file is replaced
+	}
+
+	for k, v := range ours {
+		if d, ok := disk[k]; ok && bytes.Equal(v, c.settingsBase[k]) {
+			merged[k] = d
+		}
+	}
+
+	data, err := json.MarshalIndent(merged, "", "  ")
+	if err != nil {
+		return fmt.Errorf("%s: %w", settingsFileNm, err)
+	}
+
+	if err := writePrivateFile(path, data); err != nil {
+		return fmt.Errorf("%s: %w", settingsFileNm, err)
+	}
+
+	c.settingsBase = ours
+
+	return nil
+}
+
+func (c *AppConfig) settingsOnDisk() settingsFile {
 	saveTabs := c.SaveTabsExit
 	wordWrap := c.WordWrap
 	showLN := c.ShowLineNumbers
@@ -603,7 +661,8 @@ func (c *AppConfig) persistSettings() error {
 	cliMouse := c.CLIMouse
 	autoHost := c.AutoAcceptHostKey
 	rememberPw := !c.DisablePasswordSaving
-	sf := settingsFile{
+
+	return settingsFile{
 		Theme:                 c.Theme,
 		Language:              c.Language,
 		SaveTabsExit:          &saveTabs,
@@ -651,21 +710,47 @@ func (c *AppConfig) persistSettings() error {
 		HlExclude:             &c.HlExclude,
 		MaxHistorySize:        c.MaxHistorySize,
 	}
+}
 
-	data, err := json.MarshalIndent(sf, "", "  ")
+// fileChanged reports whether path exists and is not the file described by
+// seen. Every write replaces the file, so another writer gives a new inode.
+func fileChanged(path string, seen os.FileInfo) bool {
+	now, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("%s: %w", settingsFileNm, err)
-	}
-	// security: settings.json holds the AES secret key — 0600, not 0644.
-	if err := writePrivateFile(filepath.Join(c.configDir, settingsFileNm), data); err != nil {
-		return fmt.Errorf("%s: %w", settingsFileNm, err)
+		return false
 	}
 
-	return nil
+	return seen == nil || !os.SameFile(now, seen) ||
+		now.Size() != seen.Size() || !now.ModTime().Equal(seen.ModTime())
+}
+
+func statOrNil(path string) os.FileInfo {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+
+	return info
+}
+
+// syncRecent reloads the recent list if another process wrote it. Call it with
+// Mu held before changing the list.
+func (c *AppConfig) syncRecent() {
+	if fileChanged(filepath.Join(c.configDir, recentFile), c.recentSeen) {
+		c.loadRecent()
+	}
+}
+
+// syncHistory is syncRecent for the input history.
+func (c *AppConfig) syncHistory() {
+	if fileChanged(filepath.Join(c.configDir, historyFile), c.historySeen) {
+		c.loadHistory()
+	}
 }
 
 func (c *AppConfig) loadRecent() {
 	path := filepath.Join(c.configDir, recentFile)
+	seen := statOrNil(path)
 
 	data, err := os.ReadFile(path) //nolint:gosec // user-provided config path is intended
 	if err != nil {
@@ -683,6 +768,7 @@ func (c *AppConfig) loadRecent() {
 	}
 
 	c.RecentFiles = items
+	c.recentSeen = seen
 	c.recentFileCacheValid = false
 }
 
@@ -692,18 +778,26 @@ func (c *AppConfig) persistRecent() error {
 		return fmt.Errorf("%s: %w", recentFile, err)
 	}
 	// security: recent.json holds encrypted SSH credentials — 0600, not 0644.
-	if err := writePrivateFile(filepath.Join(c.configDir, recentFile), data); err != nil {
+	path := filepath.Join(c.configDir, recentFile)
+	if err := writePrivateFile(path, data); err != nil {
 		return fmt.Errorf("%s: %w", recentFile, err)
 	}
+
+	c.recentSeen = statOrNil(path)
 
 	return nil
 }
 
 // loadHistory reads the per-namespace input history (newest first) if present.
 func (c *AppConfig) loadHistory() {
-	c.History = make(map[string][]string)
+	if c.History == nil {
+		c.History = make(map[string][]string)
+	}
 
-	data, err := os.ReadFile(filepath.Join(c.configDir, historyFile))
+	path := filepath.Join(c.configDir, historyFile)
+	seen := statOrNil(path)
+
+	data, err := os.ReadFile(path) //nolint:gosec // path inside the config dir
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			slog.Warn("failed to read history file; using defaults", "file", historyFile, "err", err)
@@ -718,7 +812,11 @@ func (c *AppConfig) loadHistory() {
 		return
 	}
 
-	c.History = m
+	if m != nil {
+		c.History = m
+	}
+
+	c.historySeen = seen
 }
 
 // persistHistory writes the input history atomically (temp file + rename) so an
@@ -730,16 +828,11 @@ func (c *AppConfig) persistHistory() error {
 	}
 
 	path := filepath.Join(c.configDir, historyFile)
-
-	tmp := path + ".tmp"
-	if err := writePrivateFile(tmp, data); err != nil {
+	if err := writePrivateFile(path, data); err != nil {
 		return fmt.Errorf("%s: %w", historyFile, err)
 	}
 
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp) // cleanup of the failed temp write; the rename error is what matters
-		return fmt.Errorf("%s: %w", historyFile, err)
-	}
+	c.historySeen = statOrNil(path)
 
 	return nil
 }
@@ -792,6 +885,8 @@ func (c *AppConfig) AddInputHistory(namespace, value string) error {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 
+	c.syncHistory()
+
 	if c.History == nil {
 		c.History = make(map[string][]string)
 	}
@@ -822,6 +917,7 @@ func (c *AppConfig) ClearInputHistory(namespace string) error {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 
+	c.syncHistory()
 	delete(c.History, namespace)
 
 	return c.persistHistory()
@@ -844,6 +940,8 @@ func (c *AppConfig) RemoveInputHistoryItem(namespace, value string) error {
 
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
+
+	c.syncHistory()
 
 	if c.History == nil {
 		return nil
@@ -884,15 +982,11 @@ func (c *AppConfig) SetMaxHistorySize(size int) error {
 	return c.persistSettings()
 }
 
-// Save persists all configuration files. It takes a write lock because the
-// persist* helpers perform os.WriteFile — an RLock here would let two callers
-// race on the same file (truncation / interleaved writes).
+// Save persists the settings. The recent list, the input history and the
+// session are written by the calls that change them; writing them again here
+// would undo what another GoFLE process saved meanwhile.
 //
-// Every file is persisted even when another one fails: aborting on the first
-// error left later files unwritten and hid earlier failures behind a single
-// message. All failures are joined and returned together.
-//
-// Returns an error if any file fails to persist, or nil on success.
+// Returns an error if the file cannot be written, or nil on success.
 func (c *AppConfig) Save() error {
 	// Cancel a pending debounced save so we don't double-write right after.
 	c.saveMu.Lock()
@@ -905,14 +999,7 @@ func (c *AppConfig) Save() error {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 
-	return errors.Join(
-		c.persistSettings(),
-		c.persistRecent(),
-		// Persist input history too. Previously an explicit Save() rewrote
-		// settings.json + recent.json but silently dropped the in-memory History
-		// map, so any accumulated input history was lost on the next restart.
-		c.persistHistory(),
-	)
+	return c.persistSettings()
 }
 
 // SaveDebounced schedules a full Save after a short quiet period. Rapid
@@ -1017,6 +1104,8 @@ func (c *AppConfig) decryptSSHSecrets(s *SSHConfigSummary) *SSHConfigSummary { /
 func (c *AppConfig) AddRecentFile(path string, size int64, isSSH bool, ssh *SSHConfigSummary) error {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
+
+	c.syncRecent()
 
 	var prevSummary *SSHConfigSummary
 
@@ -1125,6 +1214,8 @@ func (c *AppConfig) GetRecentFiles() []RecentFileItem {
 func (c *AppConfig) RemoveRecentFile(path string) (bool, error) {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
+
+	c.syncRecent()
 
 	found := false
 	filtered := slices.DeleteFunc(c.RecentFiles, func(item RecentFileItem) bool {
@@ -1615,7 +1706,7 @@ func (c *AppConfig) LoadSearchPresets() ([]SearchPreset, error) {
 		return nil, errors.New("nil config")
 	}
 
-	data, err := os.ReadFile(filepath.Join(c.configDir, searchPresetsFile)) //nolint:gosec // configDir is controlled
+	data, err := os.ReadFile(filepath.Join(c.configDir, searchPresetsFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -1645,10 +1736,10 @@ func (c *AppConfig) GetSearchPresets() []SearchPreset {
 // AddSearchPreset appends or replaces a preset by name and persists the list.
 func (c *AppConfig) AddSearchPreset(p SearchPreset) error {
 	if c == nil {
-		return fmt.Errorf("nil config")
+		return errors.New("nil config")
 	}
 	if strings.TrimSpace(p.Name) == "" {
-		return fmt.Errorf("preset name is required")
+		return errors.New("preset name is required")
 	}
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
@@ -1673,7 +1764,7 @@ func (c *AppConfig) AddSearchPreset(p SearchPreset) error {
 // RemoveSearchPreset deletes a preset by name.
 func (c *AppConfig) RemoveSearchPreset(name string) error {
 	if c == nil {
-		return fmt.Errorf("nil config")
+		return errors.New("nil config")
 	}
 	c.Mu.Lock()
 	defer c.Mu.Unlock()

@@ -8,12 +8,21 @@ import (
 	"sync"
 )
 
-// pollFileUpdates is invoked by the 500 ms ticker. For each tab it appends newly
+// pollSem limits how many tabs are polled at once.
+var pollSem = make(chan struct{}, 8)
+
+// pollFileUpdates polls every tab and waits for the result.
+func (a *App) pollFileUpdates() {
+	a.startPolls().Wait()
+}
+
+// startPolls is invoked by the 500 ms ticker. For each tab it appends newly
 // written lines to the index, extends the active search to them (refreshSearch),
-// and emits a file_updated runtime event so the UI can refresh.
+// and emits a file_updated runtime event so the UI can refresh. It does not wait:
+// a long search in one tab must not stop the others from being updated.
 //
 //nolint:gocyclo,funlen // the per-tab poll body runs inline in its worker goroutine
-func (a *App) pollFileUpdates() {
+func (a *App) startPolls() *sync.WaitGroup {
 	a.mu.RLock()
 
 	tabsToPoll := make([]*TabState, 0, len(a.tabs))
@@ -23,21 +32,21 @@ func (a *App) pollFileUpdates() {
 
 	a.mu.RUnlock()
 
-	// Process tabs in parallel, limited by semaphore to avoid over-contention.
-	const maxConcurrent = 8
-
-	sem := make(chan struct{}, maxConcurrent)
-
-	var wg sync.WaitGroup
+	wg := &sync.WaitGroup{}
 
 	for _, tab := range tabsToPoll {
-		wg.Add(1)
+		if !tab.polling.CompareAndSwap(false, true) {
+			continue // the previous poll still runs
+		}
 
-		sem <- struct{}{} // acquire semaphore
+		wg.Add(1)
 
 		go func(t *TabState) {
 			defer wg.Done()
-			defer func() { <-sem }() // release semaphore
+			defer t.polling.Store(false)
+
+			pollSem <- struct{}{}
+			defer func() { <-pollSem }()
 			// A panic while polling one tab (file reads, SSH-streamed bytes,
 			// regex over arbitrary log content) must not take down the whole
 			// GUI. Declared after wg.Done/sem so bookkeeping still runs.
@@ -135,5 +144,5 @@ func (a *App) pollFileUpdates() {
 		}(tab)
 	}
 
-	wg.Wait()
+	return wg
 }

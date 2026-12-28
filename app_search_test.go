@@ -1,10 +1,10 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +63,7 @@ func filtered(t *testing.T, app *App, id string) string {
 	out := make([]string, 0, len(rows))
 
 	for _, r := range rows {
-		s := fmt.Sprint(r.Index)
+		s := strconv.FormatInt(r.Index, 10)
 		if !r.IsMatch {
 			s = "~" + s
 		}

@@ -128,7 +128,7 @@ func sessionBusLikely() bool {
 	}
 
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, "bus")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "bus")); err == nil { //nolint:gosec // the user's own XDG_RUNTIME_DIR
 			return true
 		}
 	}
@@ -159,7 +159,7 @@ func (c *AppConfig) hasKeyringMarker() bool {
 // readSecretKeyFile returns the key stored in secret.key, or "" if the file is
 // absent or empty. Read errors other than "not exist" are returned.
 func (c *AppConfig) readSecretKeyFile() (string, error) {
-	data, err := os.ReadFile(filepath.Join(c.configDir, secretKeyFile)) //nolint:gosec // path inside the config dir
+	data, err := os.ReadFile(filepath.Join(c.configDir, secretKeyFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
@@ -212,6 +212,14 @@ func (c *AppConfig) initSecretKey() error {
 		if fileKey != "" {
 			c.retireSecretKeyFile()
 		}
+
+		return nil
+
+	case errors.Is(err, errKeyNotInStore) && fileKey == "" && marker:
+		// The key is in another store (say, KWallet instead of GNOME Keyring) or
+		// was deleted. A new one would orphan the passwords stored with it.
+		slog.Warn("credential key is missing from the OS credential store; stored passwords are unavailable this run. "+
+			"If the key is lost, delete the marker file to start with a new one", "marker", c.keyringMarkerPath())
 
 		return nil
 

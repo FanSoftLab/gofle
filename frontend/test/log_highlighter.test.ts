@@ -3,7 +3,7 @@
 // being wrapped in <span>/<mark>, so log lines containing <img onerror>, <script>,
 // quotes, etc. cannot inject markup into the rendered DOM (the result is set via
 // textEl.innerHTML in virtual_scroller.ts).
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LogHighlighter } from '../src/log_highlighter';
 
 describe('LogHighlighter XSS escaping', () => {
@@ -105,7 +105,57 @@ describe('LogHighlighter multi-term marks', () => {
     );
   });
 
-  it('ignores empty regex matches and invalid regexes', () => {
-    expect(multi('abc', ['z*', 'x', true], ['(', 'y', true])).toBe('abc');
+});
+
+describe('LogHighlighter regexes run in the backend', () => {
+  const ready = () => new Promise<void>((resolve) => LogHighlighter.onMatchesReady(resolve));
+
+  beforeEach(() => LogHighlighter.clearCache());
+  afterEach(() => LogHighlighter.setRegexMatcher(null));
+
+  it('renders plain text first, then the marks, with one request for all lines', async () => {
+    const matcher = vi.fn(async (_p: string, lines: string[]) => lines.map(() => [3, 10]));
+    LogHighlighter.setRegexMatcher(matcher);
+
+    expect(LogHighlighter.highlightLine('db refused', 'x|refused', true)).toBe('db refused');
+    expect(LogHighlighter.pending).toBe(true);
+    LogHighlighter.highlightLine('ab refused', 'x|refused', true);
+    await ready();
+
+    expect(matcher.mock.calls).toEqual([['x|refused', ['db refused', 'ab refused']]]);
+    expect(LogHighlighter.highlightLine('db refused', 'x|refused', true)).toBe(
+      'db <mark class="search-highlight">refused</mark>',
+    );
+    expect(LogHighlighter.pending).toBe(false);
+  });
+
+  it('asks once for an invalid regex', async () => {
+    const matcher = vi.fn(async () => { throw new Error('invalid'); });
+    LogHighlighter.setRegexMatcher(matcher);
+
+    LogHighlighter.highlightLine('abc', '(', true);
+    await ready();
+
+    expect(LogHighlighter.highlightLine('abc', '(', true)).toBe('abc');
+    expect(LogHighlighter.pending).toBe(false);
+    expect(matcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask for a regex without special characters', () => {
+    const matcher = vi.fn(async () => []);
+    LogHighlighter.setRegexMatcher(matcher);
+    expect(LogHighlighter.highlightLine('db refused', 'refused', true)).toContain('<mark');
+    expect(matcher).not.toHaveBeenCalled();
+  });
+});
+
+describe('LogHighlighter cache', () => {
+  it('is bounded by size, not by the number of lines', () => {
+    LogHighlighter.clearCache();
+    const long = 'x'.repeat(LogHighlighter.MAX_RENDER_CHARS - 10);
+    for (let i = 0; i < 300; i++) LogHighlighter.highlightLine(i + long);
+    expect(LogHighlighter.cachedChars).toBeGreaterThan(0);
+    expect(LogHighlighter.cachedChars).toBeLessThanOrEqual(LogHighlighter.CACHE_MAX_CHARS);
+    LogHighlighter.clearCache();
   });
 });

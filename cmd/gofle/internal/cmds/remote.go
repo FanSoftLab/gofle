@@ -60,8 +60,7 @@ func buildRemoteURL(proto, username, host string, port int, remotePath string) s
 		b.WriteString("ssh://")
 	}
 
-	b.WriteString(host)
-	fmt.Fprintf(&b, ":%d", port)
+	b.WriteString(remote.HostPort(host, port))
 
 	if remotePath == "" {
 		remotePath = "/"
@@ -202,7 +201,7 @@ func runRemote(cmd *cobra.Command, proto string, args []string) error {
 		rcfg.RemoteFilePath = chosen
 	}
 
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Connecting to %s:%d …\n", host, port)
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Connecting to %s …\n", remote.HostPort(host, port))
 
 	streamer, err := connectRemote(ctx, rcfg, insecure, paths)
 	if err != nil {

@@ -337,7 +337,10 @@ func (m model) headerRow(l layout, f bodyFrame) string {
 	name := safeText(filepath.Base(m.idx.FilePath()))
 	total := m.idx.TotalLines()
 
-	logTitle, logMeta := name, ""
+	logTitle := name
+
+	var logMeta string
+
 	switch {
 	case total == 0:
 		logMeta = "empty"

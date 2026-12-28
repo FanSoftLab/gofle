@@ -177,7 +177,7 @@ func resolveCertStore(cfg Config) string {
 
 // certStoreKey returns the store line key ("host:port") for an address.
 func certStoreKey(host string, port int) string {
-	return fmt.Sprintf("%s:%d", host, port)
+	return remote.HostPort(host, port)
 }
 
 // readCertStore parses the trust store file into a host->fingerprint map. A
@@ -295,83 +295,136 @@ func WriteCertTrust(path, line string) error {
 	return nil
 }
 
+// loginTimeout bounds everything between the TCP connect and the end of the
+// login: greeting, TLS handshake, USER and PASS. A variable so that tests can
+// lower it.
+var loginTimeout = 30 * time.Second
+
 // dialClient connects to the FTP server per cfg: plain, explicit FTPS, or
 // implicit FTPS. For FTPS the control connection uses InsecureSkipVerify with a
 // VerifyConnection that pins the server certificate (newCertVerifier).
 // Empty TLSMode defaults to "explicit" (FTPS) for security; use "none" to
-// explicitly opt in to plaintext FTP.
-func dialClient(cfg Config) (*ftp.ServerConn, error) {
+// explicitly opt in to plaintext FTP. onControl gets the TCP connection of the
+// control channel before anything is read from it.
+func dialClient(ctx context.Context, cfg Config, onControl func(net.Conn)) (*ftp.ServerConn, error) {
 	port := cfg.Port
 	if port == 0 {
 		port = 21
 	}
 
-	addr := fmt.Sprintf("%s:%d", cfg.Host, port)
-	timeout := cfg.ConnectTimeout
-	if timeout <= 0 {
-		timeout = 30 * time.Second
+	dialer := net.Dialer{Timeout: cfg.ConnectTimeout}
+	if dialer.Timeout <= 0 {
+		dialer.Timeout = 30 * time.Second
 	}
 
-	tlsMode := cfg.TLSMode
-	if tlsMode == "" {
-		tlsMode = "explicit" // default to FTPS for security
-	}
+	var (
+		tlsCfg *tls.Config
+		opts   []ftp.DialOption
+	)
 
-	switch tlsMode {
+	switch cfg.TLSMode {
 	case "none":
 		slog.Warn("ftp: using plaintext FTP (no TLS); credentials sent in cleartext",
 			"host", cfg.Host, "port", port)
-		return ftp.Dial(addr, ftp.DialWithTimeout(timeout))
-	case "explicit", "implicit":
-		store := resolveCertStore(cfg)
-		host := certStoreKey(cfg.Host, port)
-
+	case "", "explicit", "implicit":
 		// The pin check runs in VerifyConnection, not VerifyPeerCertificate:
 		// Go skips VerifyPeerCertificate on resumed sessions, and resumption
 		// must stay on because many FTPS servers (vsftpd require_ssl_reuse)
 		// refuse a data connection that does not reuse the control session.
 		// NewLRUClientSessionCache(0) is a cache of the default size, not a
 		// disabled one.
-		tlsCfg := &tls.Config{
+		tlsCfg = &tls.Config{
 			InsecureSkipVerify: true, //nolint:gosec // TLS verification is delegated to the VerifyConnection cert pin
-			VerifyConnection:   pinnedConnVerifier(newCertVerifier(store, host)),
-			ServerName:         cfg.Host,
+			VerifyConnection:   pinnedConnVerifier(newCertVerifier(resolveCertStore(cfg), certStoreKey(cfg.Host, port))),
+			ServerName:         remote.BareHost(cfg.Host),
 			ClientSessionCache: tls.NewLRUClientSessionCache(0),
 		}
-		if tlsMode == "explicit" {
-			return ftp.Dial(addr, ftp.DialWithExplicitTLS(tlsCfg), ftp.DialWithTimeout(timeout))
-		}
 
-		return ftp.Dial(addr, ftp.DialWithTLS(tlsCfg), ftp.DialWithTimeout(timeout))
+		if cfg.TLSMode == "implicit" {
+			opts = append(opts, ftp.DialWithTLS(tlsCfg))
+		} else {
+			opts = append(opts, ftp.DialWithExplicitTLS(tlsCfg))
+		}
 	default:
 		return nil, fmt.Errorf("unsupported tls_mode %q", cfg.TLSMode)
 	}
+
+	// The library calls this for the control connection first and then for every
+	// data connection, and leaves TLS to it, except for AUTH TLS on the control
+	// connection.
+	control := true
+
+	opts = append(opts, ftp.DialWithDialFunc(func(network, address string) (net.Conn, error) {
+		if !control {
+			conn, err := dialer.Dial(network, address)
+			if err != nil || tlsCfg == nil {
+				return conn, err
+			}
+
+			return tls.Client(conn, tlsCfg), nil
+		}
+
+		control = false
+
+		conn, err := dialer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+
+		onControl(conn)
+
+		if cfg.TLSMode == "implicit" {
+			return tls.Client(conn, tlsCfg), nil
+		}
+
+		return conn, nil
+	}))
+
+	return ftp.Dial(remote.HostPort(cfg.Host, port), opts...)
 }
 
-// connect dials and logs in. An unknown FTPS certificate is returned as a bare
-// *CertUnknownError.
-func connect(cfg Config) (*ftp.ServerConn, error) {
-	client, err := dialClient(cfg)
+// connect dials and logs in. Cancelling ctx or a server that stays silent for
+// loginTimeout ends it; ctx has no effect on the returned connection. An
+// unknown FTPS certificate is returned as a bare *CertUnknownError.
+func connect(ctx context.Context, cfg Config) (*ftp.ServerConn, error) {
+	var (
+		control net.Conn
+		stop    = func() bool { return true }
+	)
+
+	client, err := dialClient(ctx, cfg, func(c net.Conn) {
+		control = c
+		_ = c.SetDeadline(time.Now().Add(loginTimeout))
+		stop = context.AfterFunc(ctx, func() { _ = c.Close() })
+	})
 	if err != nil {
-		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
-			return nil, ce
-		}
-
-		return nil, fmt.Errorf("failed to connect to %s:%d: %w", cfg.Host, cfg.Port, err)
+		err = fmt.Errorf("failed to connect to %s: %w", remote.HostPort(cfg.Host, cfg.Port), err)
+	} else if err = client.Login(cfg.Username, cfg.Password); err != nil {
+		err = fmt.Errorf("ftp: login failed: %w", err)
 	}
 
-	if err := client.Login(cfg.Username, cfg.Password); err != nil {
-		if ce, ok := errors.AsType[*CertUnknownError](err); ok {
-			_ = client.Quit()
-			return nil, ce
-		}
+	// From here on cancelling ctx must not close the connection.
+	if !stop() {
+		err = fmt.Errorf("ftp: connect cancelled: %w", ctx.Err())
+	}
 
+	if err == nil {
+		err = control.SetDeadline(time.Time{})
+	}
+
+	if err == nil {
+		return client, nil
+	}
+
+	if client != nil {
 		_ = client.Quit()
-
-		return nil, fmt.Errorf("ftp: login failed: %w", err)
 	}
 
-	return client, nil
+	if ce, ok := errors.AsType[*CertUnknownError](err); ok {
+		return nil, ce
+	}
+
+	return nil, err
 }
 
 // withCancel runs fn in a goroutine and races its result against ctx cancellation
@@ -394,12 +447,19 @@ func withCancel[T any](ctx context.Context, stopCh <-chan struct{}, fn func() (T
 			e  error
 		}{v, e == nil, e}
 	}()
-	// drain consumes the in-flight result so a late *ftp.Response is released. It
+	// drain consumes the in-flight result so a late response or connection is released. It
 	// runs in the background: on a dead connection fn may not return until the
 	// caller closes the client.
 	drain := func() {
 		r := <-resCh
-		if c, ok := any(r.v).(io.Closer); ok && c != nil {
+		if !r.ok {
+			return
+		}
+
+		switch c := any(r.v).(type) {
+		case *ftp.ServerConn:
+			_ = c.Quit()
+		case io.Closer:
 			_ = c.Close()
 		}
 	}
@@ -477,7 +537,7 @@ func NewStreamer(ctx context.Context, cfg Config) (*Streamer, error) { //nolint:
 		return nil, errors.New("validation failed: remote_file_path required to stream a remote log")
 	}
 
-	client, err := connect(cfg)
+	client, err := connect(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -531,7 +591,7 @@ func NewStreamer(ctx context.Context, cfg Config) (*Streamer, error) { //nolint:
 		return nil, err
 	}
 
-	go s.startSupervisor() //nolint:gosec // background supervisor, not request-scoped
+	go s.startSupervisor()
 
 	return s, nil
 }
@@ -792,7 +852,7 @@ func (s *Streamer) downloadRanges(ctx context.Context) error {
 // writes it at the same offset of the temp file. It uses its own connection:
 // an FTP control connection runs one transfer at a time.
 func (s *Streamer) downloadRange(ctx context.Context, start, end int64) error {
-	client, err := withCancel(ctx, s.stopCh, func() (*ftp.ServerConn, error) { return connect(s.cfg) })
+	client, err := withCancel(ctx, s.stopCh, func() (*ftp.ServerConn, error) { return connect(ctx, s.cfg) })
 	if err != nil {
 		return err
 	}
@@ -831,7 +891,7 @@ func (s *Streamer) reconnect(cause error) bool {
 		return true
 	}
 
-	client, err := withCancel(context.Background(), s.stopCh, func() (*ftp.ServerConn, error) { return connect(s.cfg) })
+	client, err := withCancel(context.Background(), s.stopCh, func() (*ftp.ServerConn, error) { return connect(context.Background(), s.cfg) })
 	if err != nil {
 		_, unknown := errors.AsType[*CertUnknownError](err)
 		_, mismatch := errors.AsType[*CertMismatchError](err)
@@ -1039,6 +1099,10 @@ func (s *Streamer) Close() error { //nolint:gocyclo // streamer lifecycle is inh
 	return closeErr
 }
 
+// listTimeout ends a browse command that a silent server never answers. A
+// variable so that tests can lower it.
+var listTimeout = 60 * time.Second
+
 // Lister is a browse-only FTP connection (no file streaming).
 type Lister struct {
 	cfg    Config
@@ -1060,7 +1124,7 @@ func NewLister(cfg Config) (*Lister, error) {
 		cfg.Port = 21
 	}
 
-	client, err := connect(cfg)
+	client, err := connect(context.Background(), cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -1079,6 +1143,9 @@ func (l *Lister) ListDir(ctx context.Context, path string) ([]remote.DirEntry, e
 
 		path = home
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
 
 	entries, err := withCancel(ctx, l.stopCh, func() ([]*ftp.Entry, error) {
 		return l.client.List(path)
@@ -1145,6 +1212,9 @@ func sortFTPDirEntries(entries []remote.DirEntry) {
 
 // HomeDir returns the server's current (login) directory.
 func (l *Lister) HomeDir(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+
 	return withCancel(ctx, l.stopCh, func() (string, error) {
 		return l.client.CurrentDir()
 	})

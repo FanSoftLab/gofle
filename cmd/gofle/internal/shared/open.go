@@ -82,7 +82,7 @@ func resolveSSH(ctx context.Context, target string, c *config.AppConfig) (idx *i
 	}
 
 	authType, password, keyPath, keyPass := "", "", "", ""
-	if rec := findRecentRemote(c, target); rec != nil {
+	if rec := FindRecentRemote(c, target); rec != nil {
 		// findRecentSSH resolves through config.GetRecentFiles, which already
 		// returns the SSH summary DECRYPTED. Re-decrypting here would run
 		// DecryptSecret on plaintext and blank every credential (see config.go).
@@ -127,7 +127,10 @@ func resolveSSH(ctx context.Context, target string, c *config.AppConfig) (idx *i
 		return nil, nil, nil, fmt.Errorf("failed to index streamed file for %q: %w", target, err)
 	}
 
-	cleanup = func() { _ = s.Close() }
+	cleanup = func() {
+		_ = idx.Close()
+		_ = s.Close()
+	}
 	se = search.NewSearchEngine(idx)
 
 	return idx, se, cleanup, nil
@@ -150,7 +153,7 @@ func resolveFTP(ctx context.Context, target string, c *config.AppConfig) (idx *i
 	_ = proto
 
 	authType, password, tlsMode := "", "", ""
-	if rec := findRecentRemote(c, target); rec != nil {
+	if rec := FindRecentRemote(c, target); rec != nil {
 		authType = rec.AuthType
 		if username == "" {
 			username = rec.Username
@@ -191,7 +194,10 @@ func resolveFTP(ctx context.Context, target string, c *config.AppConfig) (idx *i
 		return nil, nil, nil, fmt.Errorf("failed to index streamed file for %q: %w", target, err)
 	}
 
-	cleanup = func() { _ = s.Close() }
+	cleanup = func() {
+		_ = idx.Close()
+		_ = s.Close()
+	}
 	se = search.NewSearchEngine(idx)
 
 	return idx, se, cleanup, nil
@@ -232,7 +238,8 @@ func parseRemoteURL(target string) (proto, host string, port int, username strin
 	host = authority
 	port = defaultPort(proto)
 
-	if colon := strings.LastIndex(authority, ":"); colon >= 0 {
+	// An IPv6 literal is in brackets, and its colons do not start a port.
+	if colon := strings.LastIndex(authority, ":"); colon > strings.LastIndex(authority, "]") {
 		host = authority[:colon]
 
 		p, convErr := strconv.Atoi(authority[colon+1:])
@@ -243,6 +250,7 @@ func parseRemoteURL(target string) (proto, host string, port int, username strin
 		port = p
 	}
 
+	host = remote.BareHost(host)
 	if host == "" {
 		return "", "", 0, "", "", fmt.Errorf("invalid remote target %q: missing host", target)
 	}
@@ -288,13 +296,13 @@ func parseFTPURL(target string) (host string, port int, username string, remoteP
 	return host, port, username, remotePath, nil
 }
 
-// findRecentRemote returns the recent entry (ssh:// or ftp://) whose connection
+// FindRecentRemote returns the recent entry (ssh:// or ftp://) whose connection
 // components match target, or nil. Entries are matched by parsed host/port/path
 // rather than raw string equality: the GUI and the CLI have historically
 // serialized different URL spellings, and credentials recorded by one side must
 // resolve for the other. The scheme of target selects which recent entries are
 // considered (a legacy SSH entry with an empty Protocol is treated as "ssh").
-func findRecentRemote(c *config.AppConfig, target string) *config.SSHConfigSummary {
+func FindRecentRemote(c *config.AppConfig, target string) *config.SSHConfigSummary {
 	proto, tHost, tPort, tUser, tPath, err := parseRemoteURL(target)
 	if err != nil {
 		return nil
@@ -308,6 +316,12 @@ func findRecentRemote(c *config.AppConfig, target string) *config.SSHConfigSumma
 		// concrete protocol is set and differs from the target's scheme, so an
 		// ssh:// target never matches an ftp:// entry and vice versa.
 		if item.SSH.Protocol != "" && item.SSH.Protocol != proto {
+			continue
+		}
+
+		// The URL in Path has no username. Without this check the stored password
+		// of one user would be sent in a login as another.
+		if tUser != "" && item.SSH.Username != "" && item.SSH.Username != tUser {
 			continue
 		}
 

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -60,7 +59,7 @@ func (m *model) applyGroupName(name string) {
 	m.tabGroupID = id
 	m.tabGroupTitle = name
 	m.tabGroupColor = color
-	m.status = fmt.Sprintf("group: %s", name)
+	m.status = "group: " + name
 	// Keep sessions list in sync for the active tab.
 	if len(m.sessions) > 0 && m.activeSession >= 0 && m.activeSession < len(m.sessions) {
 		m.sessions[m.activeSession] = m.snapshotSession()

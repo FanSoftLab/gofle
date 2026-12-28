@@ -20,6 +20,12 @@ function fmtBytes(n: number): string {
     return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
 }
 
+/** TLS mode of a saved login. FTP without one means explicit FTPS, as in the
+ *  backend and the CLI. */
+export function savedTLSMode(ssh: { protocol?: string; tls_mode?: string }): string {
+    return ssh.tls_mode || (ssh.protocol === 'ftp' ? 'explicit' : 'none');
+}
+
 export class SSHHandler {
     private ctx: AppContext;
     private pendingHost: string | null = null;
@@ -42,7 +48,7 @@ export class SSHHandler {
     // savedLogin is the stored login the form was last filled from. The
     // backend never sends stored passwords: an empty password field is valid
     // while the form still names this login, and the backend fills it in.
-    private savedLogin: { protocol: string; host: string; port: number; username: string; hasPassword: boolean } | null = null;
+    private savedLogin: { protocol: string; host: string; port: number; username: string; tlsMode: string; hasPassword: boolean } | null = null;
 
     constructor(ctx: AppContext) {
         this.ctx = ctx;
@@ -200,7 +206,7 @@ export class SSHHandler {
             this.clearFieldState();
         });
 
-        for (const id of ['ssh-host', 'ssh-port', 'ssh-username', 'ssh-protocol']) {
+        for (const id of ['ssh-host', 'ssh-port', 'ssh-username', 'ssh-protocol', 'ssh-tls-mode']) {
             document.getElementById(id)?.addEventListener('input', this.updateSavedPasswordHint);
             document.getElementById(id)?.addEventListener('change', this.updateSavedPasswordHint);
         }
@@ -509,6 +515,8 @@ export class SSHHandler {
         const s = this.savedLogin;
         if (!s || !s.hasPassword) return false;
         const protocol = (document.getElementById('ssh-protocol') as HTMLSelectElement | null)?.value || 'ssh';
+        // The backend does not send a password saved for FTPS over plain FTP.
+        if (protocol === 'ftp' && this.ctx.sshTLSSelect.value === 'none' && s.tlsMode !== 'none') return false;
         const portRaw = this.getFieldValue('ssh-port');
         const port = portRaw === '' ? s.port : parseInt(portRaw, 10);
         return protocol === s.protocol && port === s.port
@@ -535,7 +543,7 @@ export class SSHHandler {
         const keyPassphrase = (document.getElementById('ssh-key-pass') as HTMLInputElement).value;
         const remoteFilePath = this.getFieldValue('ssh-remote-path');
         const protocol = this.ctx.sshProtocolSelect.value;
-        const tlsMode = protocol === 'ftp' ? (this.ctx.sshTLSSelect.value || 'none') : 'none';
+        const tlsMode = protocol === 'ftp' ? (this.ctx.sshTLSSelect.value || 'explicit') : 'none';
         const defaultPort = protocol === 'ftp' ? 21 : 22;
         return {
             protocol,
@@ -867,7 +875,7 @@ export class SSHHandler {
     private fillRemoteFormFromRecent(f: RecentFileItem) {
         if (!f.ssh) return;
         const protocol = f.ssh.protocol || 'ssh';
-        const tlsMode = f.ssh.tls_mode || 'none';
+        const tlsMode = savedTLSMode(f.ssh);
         (document.getElementById('ssh-host') as HTMLInputElement).value = f.ssh.host || '';
         (document.getElementById('ssh-port') as HTMLInputElement).value = String(f.ssh.port || (protocol === 'ftp' ? 21 : 22));
         (document.getElementById('ssh-username') as HTMLInputElement).value = f.ssh.username || '';
@@ -882,6 +890,7 @@ export class SSHHandler {
             protocol, host: f.ssh.host || '',
             port: f.ssh.port || (protocol === 'ftp' ? 21 : 22),
             username: f.ssh.username || '',
+            tlsMode,
             hasPassword: !!(f.ssh.password || f.ssh.has_password),
         };
         (document.getElementById('ssh-key-path') as HTMLInputElement).value = f.ssh.key_path || '';
@@ -955,7 +964,7 @@ export class SSHHandler {
         if (!api || !f.ssh) return;
 
         const protocol = f.ssh.protocol || 'ssh';
-        const tlsMode = f.ssh.tls_mode || 'none';
+        const tlsMode = savedTLSMode(f.ssh);
         const buildCfg = (): RemoteConfig => ({
             protocol,
             host: f.ssh!.host,

@@ -33,7 +33,7 @@ func TestRegexPrefilterMatchesRegex(t *testing.T) {
 			re := regexp.MustCompile(pattern)
 			match := regexMatcher(re, pattern)
 			for _, l := range lines {
-				if got, want := match([]byte(l)), re.Match([]byte(l)); got != want {
+				if got, want := match([]byte(l)), re.MatchString(l); got != want {
 					t.Errorf("pattern %q line %q: prefiltered %v, regex %v", pattern, l, got, want)
 				}
 			}

@@ -138,6 +138,8 @@ export class VirtualScroller {
 
   private rowRawContent = new WeakMap<HTMLElement, string>();
   private rowHighlightKey = new WeakMap<HTMLElement, string>();
+  /** Rows rendered before the backend answered with their regex matches. */
+  private rowsAwaitingMatches = new WeakSet<HTMLElement>();
   private rowData = new WeakMap<HTMLElement, LogLineData>();
 
   constructor(viewportId: string, fetchCallback: FetchLinesCallback) {
@@ -152,6 +154,8 @@ export class VirtualScroller {
     this.scrollSpacer = document.createElement('div');
     this.scrollSpacer.className = 'log-scroll-spacer';
     this.viewport.appendChild(this.scrollSpacer);
+
+    LogHighlighter.onMatchesReady(() => this.onMatchesReady());
 
     this.viewport.addEventListener('scroll', () => this.onScroll(), { passive: true });
     // Wheel and keys move the view by content pixels (real row heights), not
@@ -600,13 +604,31 @@ export class VirtualScroller {
       const sourceIndex = node.dataset.sourceIndex || '';
       const key = `${sourceIndex}\0${isRegex ? 'r' : 's'}:${q}\0${termKey}`;
       if (this.rowHighlightKey.get(node) === key) continue;
-      if (terms.length > 0) {
-        const all = [{ q, cls: 'search-highlight', isRegex }, ...terms].filter((t) => t.q);
-        textEl.innerHTML = LogHighlighter.highlightLineMulti(raw, all);
-      } else {
-        textEl.innerHTML = LogHighlighter.highlightLine(raw, q, isRegex);
-      }
+      this.renderRowText(node, textEl, raw);
       this.rowHighlightKey.set(node, key);
+    }
+  }
+
+  private renderRowText(node: HTMLElement, textEl: HTMLElement, raw: string) {
+    const q = this.currentSearchQuery;
+    const isRegex = this.currentSearchIsRegex;
+    if (this.highlightTerms.length > 0) {
+      const all = [{ q, cls: 'search-highlight', isRegex }, ...this.highlightTerms].filter((t) => t.q);
+      textEl.innerHTML = LogHighlighter.highlightLineMulti(raw, all);
+    } else {
+      textEl.innerHTML = LogHighlighter.highlightLine(raw, q, isRegex);
+    }
+    if (LogHighlighter.pending) this.rowsAwaitingMatches.add(node);
+    else this.rowsAwaitingMatches.delete(node);
+  }
+
+  /** Only the waiting rows: rewriting a row drops the text selection in it. */
+  private onMatchesReady() {
+    for (const [, node] of this.renderedNodes) {
+      const raw = this.rowRawContent.get(node);
+      const textEl = node.children[1] as HTMLElement | undefined;
+      if (raw === undefined || !textEl || !this.rowsAwaitingMatches.has(node)) continue;
+      this.renderRowText(node, textEl, raw);
     }
   }
 
@@ -1220,12 +1242,7 @@ export class VirtualScroller {
     this.rowRawContent.set(rowNode, raw);
     this.rowData.set(rowNode, line);
     const hlKey = `${sourceIndex}\0${this.currentSearchIsRegex ? 'r' : 's'}:${this.currentSearchQuery}`;
-    if (this.highlightTerms.length > 0) {
-      const all = [{ q: this.currentSearchQuery, cls: 'search-highlight', isRegex: this.currentSearchIsRegex }, ...this.highlightTerms].filter((t) => t.q);
-      textEl.innerHTML = LogHighlighter.highlightLineMulti(raw, all);
-    } else {
-      textEl.innerHTML = LogHighlighter.highlightLine(raw, this.currentSearchQuery, this.currentSearchIsRegex);
-    }
+    this.renderRowText(rowNode, textEl, raw);
     this.rowHighlightKey.set(rowNode, hlKey);
 
     rowNode.onclick = (e) => {

@@ -3,6 +3,8 @@ package cmds
 import (
 	"GoFLE/cmd/gofle/internal/shared"
 	"GoFLE/pkg/config"
+	"GoFLE/pkg/remote"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -99,7 +101,7 @@ func runSessionRestore(cmd *cobra.Command, _ []string) error {
 	}
 	sess := cfg.GetSavedSession()
 	if len(sess.Tabs) == 0 {
-		return fmt.Errorf("no saved session to restore")
+		return errors.New("no saved session to restore")
 	}
 
 	tab := sess.Tabs[0]
@@ -111,7 +113,7 @@ func runSessionRestore(cmd *cobra.Command, _ []string) error {
 	}
 	target := targetFromSavedTabItem(tab)
 	if target == "" {
-		return fmt.Errorf("saved tab has empty path")
+		return errors.New("saved tab has empty path")
 	}
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Restoring %d tab(s) …\n", len(sess.Tabs))
 	return OpenViewerRestore(cmd, target)
@@ -135,10 +137,7 @@ func displayTabPath(t config.SavedTabItem) string {
 		if proto == "" {
 			proto = "ssh"
 		}
-		host := t.SSH.Host
-		if t.SSH.Port != 0 {
-			host = fmt.Sprintf("%s:%d", host, t.SSH.Port)
-		}
+		host := remote.URLHost(t.SSH.Host, t.SSH.Port)
 		p := t.SSH.RemoteFilePath
 		if p == "" {
 			p = t.Path

@@ -370,13 +370,13 @@ func TestListerInterface(t *testing.T) {
 	}
 
 	l := &mockLister{
-		listDirFunc: func(ctx context.Context, path string) ([]DirEntry, error) {
+		listDirFunc: func(_ context.Context, path string) ([]DirEntry, error) {
 			if path != "/" {
 				t.Errorf("ListDir called with path %q, want /", path)
 			}
 			return expectedEntries, nil
 		},
-		homeDirFunc: func(ctx context.Context) (string, error) {
+		homeDirFunc: func(_ context.Context) (string, error) {
 			return "/home/user", nil
 		},
 		closeFunc: func() error {
@@ -413,10 +413,10 @@ func TestListerInterfaceError(t *testing.T) {
 	expectedErr := context.DeadlineExceeded
 
 	l := &mockLister{
-		listDirFunc: func(ctx context.Context, path string) ([]DirEntry, error) {
+		listDirFunc: func(_ context.Context, _ string) ([]DirEntry, error) {
 			return nil, expectedErr
 		},
-		homeDirFunc: func(ctx context.Context) (string, error) {
+		homeDirFunc: func(_ context.Context) (string, error) {
 			return "", expectedErr
 		},
 		closeFunc: func() error {

@@ -3,6 +3,7 @@ package tui
 import (
 	"GoFLE/cmd/gofle/internal/shared"
 	"GoFLE/pkg/config"
+	"GoFLE/pkg/remote"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -100,10 +101,7 @@ func targetFromSavedTab(t config.SavedTabItem) string {
 			b.WriteString(t.SSH.Username)
 			b.WriteString("@")
 		}
-		b.WriteString(t.SSH.Host)
-		if t.SSH.Port != 0 {
-			fmt.Fprintf(&b, ":%d", t.SSH.Port)
-		}
+		b.WriteString(remote.URLHost(t.SSH.Host, t.SSH.Port))
 		p := t.SSH.RemoteFilePath
 		if p == "" {
 			p = t.Path
@@ -180,7 +178,7 @@ func (m *model) restoreSessionTabs() {
 
 	status := fmt.Sprintf("restored %d tab(s)", opened)
 	if len(skipped) > 0 {
-		status += fmt.Sprintf(" · skipped: %s", strings.Join(skipped, ", "))
+		status += " · skipped: " + strings.Join(skipped, ", ")
 	}
 	if opened == 0 && len(skipped) == 0 {
 		status = "restore: all saved tabs already open"

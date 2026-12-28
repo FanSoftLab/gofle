@@ -1,6 +1,7 @@
 // frontend/src/main.ts
 import './style.css';
 import { VirtualScroller, LogLineData } from './virtual_scroller';
+import { LogHighlighter } from './log_highlighter';
 import {
     t, setLang, getLang, initI18n, resolveLang,
 } from './i18n';
@@ -118,6 +119,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         openFilesAction: async () => {},
         browseRemoteServerAction: async (_tabId: string) => {},
     };
+
+    LogHighlighter.setRegexMatcher((pattern, lines) => getApi()?.HighlightRegex(pattern, lines) ?? Promise.resolve([]));
 
     const mainScroller = new VirtualScroller('viewport-main', (start, count) => {
         const api = getApi();
@@ -487,19 +490,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             return true;
         }
 
-        if (tab.isRegex && secQuery) {
-            try {
-                void new RegExp(secQuery);
-            } catch {
-                ctx.searchBoxContainer.classList.add('invalid-regex');
-                ctx.regexErrorIndicator.classList.remove('hidden');
-                return false;
-            }
-        }
-
         const api = getApi();
-        if (api) {
-            const res = await api.ValidateRegex(ctx.searchInput.value);
+        for (const pattern of api ? [ctx.searchInput.value, secQuery] : []) {
+            const res = await api.ValidateRegex(pattern);
             if (!res.is_valid) {
                 ctx.searchBoxContainer.classList.add('invalid-regex');
                 ctx.regexErrorIndicator.title = res.error_message;

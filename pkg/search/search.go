@@ -30,7 +30,7 @@ type reCacheEntry struct {
 }
 
 // SearchOptions configures one search: the query, whether it is a regex, whether matching is case-sensitive, and whether matches are inverted.
-type SearchOptions struct { //nolint:revive // renaming would break the public search API used across the app
+type SearchOptions struct {
 	Query string `json:"query"`
 	// SecondaryQuery, when non-empty, narrows the result set with AND
 	// semantics: a line counts only if it matches BOTH Query (after
@@ -86,7 +86,7 @@ type Options = SearchOptions
 // returns a freshly allocated, caller-owned slice and retains nothing, so the
 // engine never pins a second copy of potentially huge match sets (F1). The
 // only shared mutable state is the compiled-regex cache below.
-type SearchEngine struct { //nolint:revive // renaming would break the public search API used across the app
+type SearchEngine struct {
 	indexer *indexer.FileIndexer
 
 	// mu guards reCache, which after result-retention removal (F1) is the
@@ -418,7 +418,8 @@ func (se *SearchEngine) matchRangeWithLevels(ctx context.Context, opts SearchOpt
 						localErrCount, localWarnCount = 0, 0
 					}
 
-					isMatch := false
+					var isMatch bool
+
 					switch {
 					case opts.IsRegex:
 						isMatch = reMatch(content)
@@ -642,7 +643,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 						localMatches = localMatches[:0]
 					}
 
-					isMatch := false
+					var isMatch bool
 					if opts.IsRegex { //nolint:gocritic // distinct boolean flags; a switch is not applicable
 						isMatch = reMatch(content)
 					} else if opts.CaseSensitive {
@@ -1109,13 +1110,13 @@ func (f *foldRuneMatcher) contains(content []byte) bool {
 // foldRuneBefore reports whether content ends with the folded runes of want.
 func foldRuneBefore(content []byte, want []rune) bool {
 	end := len(content)
-	for k := len(want) - 1; k >= 0; k-- {
+	for _, w := range slices.Backward(want) {
 		if end == 0 {
 			return false
 		}
 
 		r, size := utf8.DecodeLastRune(content[:end])
-		if unicode.ToLower(r) != want[k] {
+		if unicode.ToLower(r) != w {
 			return false
 		}
 

@@ -58,8 +58,9 @@ find_binary() {
     return 1
 }
 
-BIN_SRC="$(find_binary "$APP")"
-CLI_BIN_SRC="$(find_binary "$CLI_APP")"
+# find_binary fails when there is no binary; the checks below report that.
+BIN_SRC="$(find_binary "$APP")" || true
+CLI_BIN_SRC="$(find_binary "$CLI_APP")" || true
 
 # 4. Flexible icon search (build/ in project root or build/ next to script)
 if [ -f "$PROJECT_DIR/build/appicon.png" ]; then
@@ -252,7 +253,6 @@ else
             fi
             
             exec sudo "$0" --system \
-                ${INTERACTIVE:+--interactive} \
                 --name "$APP_NAME" \
                 --comment "$APP_COMMENT" \
                 $TERM_FLAG \

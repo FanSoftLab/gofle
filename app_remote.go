@@ -39,7 +39,7 @@ func browseKey(host string, port int, login ...string) string {
 // convention: no credentials in the URL), so the path doubles as the tab's
 // dedup key.
 func remotePathDisplay(proto, host string, port int, path string) string {
-	return fmt.Sprintf("%s://%s:%d%s", proto, host, port, path)
+	return proto + "://" + remote.HostPort(host, port) + path
 }
 
 // withFTPCertStore returns cfg with the app's own certificate store. A path

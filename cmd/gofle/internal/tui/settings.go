@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -160,11 +161,11 @@ func (m *model) applySettingsForm() error {
 
 	cb, err := parseOptionalInt(m.settingsForm[setFieldCtxBefore].Value())
 	if err != nil || cb < 0 || cb > 50 {
-		return fmt.Errorf("context before must be 0..50")
+		return errors.New("context before must be 0..50")
 	}
 	ca, err := parseOptionalInt(m.settingsForm[setFieldCtxAfter].Value())
 	if err != nil || ca < 0 || ca > 50 {
-		return fmt.Errorf("context after must be 0..50")
+		return errors.New("context after must be 0..50")
 	}
 	m.cfg.CtxBefore = cb
 	m.cfg.CtxAfter = ca
@@ -177,11 +178,11 @@ func (m *model) applySettingsForm() error {
 		}
 		m.cfg.NearbyMode = nm
 	default:
-		return fmt.Errorf("nearby mode must be before|after|either")
+		return errors.New("nearby mode must be before|after|either")
 	}
 	win, err := parseOptionalInt(m.settingsForm[setFieldNearbyWin].Value())
 	if err != nil || win < 1 || win > 200 {
-		return fmt.Errorf("nearby window must be 1..200")
+		return errors.New("nearby window must be 1..200")
 	}
 	m.cfg.NearbyWindow = win
 
@@ -190,7 +191,7 @@ func (m *model) applySettingsForm() error {
 
 	top, err := parseOptionalInt(m.settingsForm[setFieldTopLimit].Value())
 	if err != nil || top < 1 || top > 10000 {
-		return fmt.Errorf("top limit must be 1..10000")
+		return errors.New("top limit must be 1..10000")
 	}
 	m.cfg.TopLimit = top
 

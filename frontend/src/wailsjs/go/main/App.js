@@ -80,6 +80,10 @@ export function SaveSearchResults(arg1) {
   return window['go']['main']['App']['SaveSearchResults'](arg1);
 }
 
+export function HighlightRegex(arg1, arg2) {
+  return window['go']['main']['App']['HighlightRegex'](arg1, arg2);
+}
+
 export function ValidateRegex(arg1) {
   return window['go']['main']['App']['ValidateRegex'](arg1);
 }

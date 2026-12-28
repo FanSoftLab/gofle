@@ -6,6 +6,7 @@ import (
 	"GoFLE/pkg/config"
 	"GoFLE/pkg/remote"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -84,7 +85,7 @@ func runRecentList(cmd *cobra.Command, _ []string) error {
 // in-viewer "b browse other file on server" action for `gofle recent`.
 func browseRecentServer(cmd *cobra.Command, cfg *config.AppConfig, item config.RecentFileItem) error {
 	if item.SSH == nil {
-		return fmt.Errorf("not a remote entry")
+		return errors.New("not a remote entry")
 	}
 	sum := item.SSH
 	proto := sum.Protocol
@@ -245,7 +246,7 @@ func runRecentClear(cmd *cobra.Command, _ []string) error {
 // shown WITHOUT username or any credential material — just host:port/path.
 func describeRecent(path string, isSSH bool, ssh *config.SSHConfigSummary) string {
 	if isSSH && ssh != nil {
-		return fmt.Sprintf("%s:%d%s", ssh.Host, ssh.Port, ssh.RemoteFilePath)
+		return remote.HostPort(ssh.Host, ssh.Port) + ssh.RemoteFilePath
 	}
 
 	return path

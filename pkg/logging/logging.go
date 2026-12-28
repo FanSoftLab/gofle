@@ -14,7 +14,7 @@ import (
 )
 
 // Setup installs the default slog logger writing to stderr and, when dir is
-// non-empty, to gofle.log inside dir. A failing log file degrades to
+// non-empty, to gofle.log inside dir (moved to gofle.log.1 at 5 MB). A failing log file degrades to
 // stderr-only logging. The returned func closes the log file.
 //
 // Parameters:
@@ -31,10 +31,10 @@ import (
 func Setup(dir string) func() {
 	writers := []io.Writer{os.Stderr}
 
-	var f *os.File
+	var f *rotatingFile
 
 	if dir != "" {
-		lf, err := os.OpenFile(filepath.Join(dir, "gofle.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // user-provided log directory is intended
+		lf, err := openRotating(filepath.Join(dir, "gofle.log"))
 		if err == nil {
 			f = lf
 			writers = append(writers, lf)

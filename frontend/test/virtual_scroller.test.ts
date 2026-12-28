@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { VirtualScroller, type LogLineData, type FetchLinesCallback } from '../src/virtual_scroller';
+import { LogHighlighter } from '../src/log_highlighter';
 
 // Minimal DOM mock sufficient to construct VirtualScroller and test pure-logic
 // methods (selection, highlighted line, search query, view anchor).
@@ -176,7 +177,8 @@ describe('VirtualScroller', () => {
     expect(scroller).toBeDefined();
   });
 
-  it('setSearchQuery marks regex matches, alone and with extra terms', () => {
+  it('setSearchQuery marks regex matches, alone and with extra terms', async () => {
+    LogHighlighter.setRegexMatcher(async (_p, lines) => lines.map(() => [3, 10]));
     const scroller = new VirtualScroller('viewport', async (): Promise<LogLineData[]> => []) as any;
     const text = { innerHTML: '' };
     const row = { children: [{}, text], dataset: { sourceIndex: '0' } };
@@ -186,6 +188,8 @@ describe('VirtualScroller', () => {
     scroller.setSearchQuery('timeout|refused');
     expect(text.innerHTML).toBe('db refused');
     scroller.setSearchQuery('timeout|refused', true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    LogHighlighter.setRegexMatcher(null);
     expect(text.innerHTML).toBe('db <mark class="search-highlight">refused</mark>');
     scroller.setHighlightTerms([{ q: 'db', cls: 'hl-secondary' }]);
     expect(text.innerHTML).toContain('<span class="search-highlight">refused</span>');

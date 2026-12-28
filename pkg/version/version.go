@@ -61,12 +61,12 @@ func (i Info) String() string {
 // DetailedString returns a detailed version string for diagnostics.
 func (i Info) DetailedString() string {
 	var b []string
-	b = append(b, fmt.Sprintf("Version:     %s", i.Version))
-	b = append(b, fmt.Sprintf("Build Time:  %s", i.BuildTime))
-	b = append(b, fmt.Sprintf("Build Commit: %s", i.BuildCommit))
-	b = append(b, fmt.Sprintf("Build Source: %s", i.BuildSource))
-	b = append(b, fmt.Sprintf("Go Version:   %s", i.GoVersion))
-	b = append(b, fmt.Sprintf("Platform:     %s", i.Platform))
+	b = append(b, "Version:     "+i.Version)
+	b = append(b, "Build Time:  "+i.BuildTime)
+	b = append(b, "Build Commit: "+i.BuildCommit)
+	b = append(b, "Build Source: "+i.BuildSource)
+	b = append(b, "Go Version:   "+i.GoVersion)
+	b = append(b, "Platform:     "+i.Platform)
 	return join(b, "\n")
 }
 
@@ -148,7 +148,7 @@ func split(s, sep string) []string {
 }
 
 func indexByte(s string, b byte) int {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] == b {
 			return i
 		}
@@ -158,7 +158,7 @@ func indexByte(s string, b byte) int {
 
 func atoi(s string) int {
 	n := 0
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if c < '0' || c > '9' {
 			return 0

@@ -464,7 +464,7 @@ func TestSetAutoScroll(t *testing.T) {
 	}
 }
 
-func TestSetAutoScrollMissingTab(t *testing.T) {
+func TestSetAutoScrollMissingTab(_ *testing.T) {
 	app := &App{tabs: make(map[string]*TabState)}
 
 	// Should not panic.
@@ -627,7 +627,7 @@ func TestAutoAcceptHostKeyDefault(t *testing.T) {
 	}
 }
 
-func TestCloseRemoteStreamerAsyncNil(t *testing.T) {
+func TestCloseRemoteStreamerAsyncNil(_ *testing.T) {
 	// Should not panic with nil streamer.
 	closeRemoteStreamerAsync(nil)
 }

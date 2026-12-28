@@ -28,7 +28,7 @@ import (
 // (migrateLegacySecrets). GoFLE builds older than v2 cannot read v2 values.
 const (
 	secretV2Prefix = "v2:"
-	secretV2Info   = "gofle stored credentials v2"
+	secretV2Info   = "gofle stored credentials v2" //nolint:gosec // HKDF label, not a secret
 )
 
 func v2AESKey(master string) ([]byte, error) {
@@ -151,7 +151,7 @@ func writePrivateFile(path string, data []byte) error {
 // to 0600. Errors are logged, not fatal: a read-only or foreign-owned file
 // must not stop the app from starting.
 func tightenConfigPermissions(dir string) {
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a directory needs the x bit
 		slog.Warn("could not restrict config dir permissions", "dir", dir, "err", err)
 	}
 
@@ -246,8 +246,14 @@ func (c *AppConfig) migrateLegacySecrets() {
 	}
 }
 
-// sameEndpoint reports whether two summaries describe the same login, so a
-// stored secret of one may stand in for the other. Usernames are compared by
+// IsTLSDowngrade reports whether an FTP login stored for an encrypted connection
+// is about to be used without TLS, which would send the password in clear text.
+func IsTLSDowngrade(protocol, storedMode, wantedMode string) bool {
+	return normProtocol(protocol) == "ftp" && wantedMode == "none" && storedMode != "none"
+}
+
+// sameEndpoint reports whether the stored secrets of b may stand in for the
+// missing ones of a. Usernames are compared by
 // the caller when it can decrypt them.
 func sameEndpoint(a, b *SSHConfigSummary) bool {
 	if a == nil || b == nil {
@@ -258,7 +264,8 @@ func sameEndpoint(a, b *SSHConfigSummary) bool {
 		a.Port == b.Port &&
 		normProtocol(a.Protocol) == normProtocol(b.Protocol) &&
 		a.AuthType == b.AuthType &&
-		a.KeyPath == b.KeyPath
+		a.KeyPath == b.KeyPath &&
+		!IsTLSDowngrade(a.Protocol, b.TLSMode, a.TLSMode)
 }
 
 func normProtocol(p string) string {
@@ -313,6 +320,8 @@ func (c *AppConfig) sealSSHSecrets(s, prev *SSHConfigSummary) *SSHConfigSummary 
 func (c *AppConfig) ForgetStoredPasswords() error {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
+
+	c.syncRecent()
 
 	strip := func(s *SSHConfigSummary) {
 		if s != nil {

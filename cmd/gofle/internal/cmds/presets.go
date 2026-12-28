@@ -89,7 +89,7 @@ func runPresetsImport(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(args[0]) //nolint:gosec // user-supplied path is intentional
+	raw, err := os.ReadFile(args[0])
 	if err != nil {
 		return fmt.Errorf("read %s: %w", args[0], err)
 	}

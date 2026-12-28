@@ -465,7 +465,7 @@ func NewStreamerContext(ctx context.Context, cfg Config) (*Streamer, error) { //
 		Timeout:         connectTimeout,
 	}
 
-	address := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	address := remote.HostPort(cfg.Host, cfg.Port)
 	if cfg.Progress != nil {
 		cfg.Progress("connecting", 0, 0)
 	}
@@ -1447,6 +1447,8 @@ func (s *Streamer) startSupervisor() { //nolint:gocyclo,funlen // streamer lifec
 			// Remote was rotated/truncated: restart the mirror from byte 1 of
 			// the new file. The poller sees the local shrink and rebuilds.
 			if terr := s.tmpFile.Truncate(0); terr != nil {
+				fails++
+
 				s.warnThrottled("ssh: failed to truncate temp file after rotation", terr, 0)
 
 				if !s.backoffSleep(&fails) {
@@ -1555,7 +1557,7 @@ func (s *Streamer) probeRemoteSize() (int64, bool) {
 // backoffSleep sleeps an exponentially increasing delay between reconnect
 // attempts (1s..30s cap). Returns false if Close fired during the sleep.
 func (s *Streamer) backoffSleep(fails *int) bool {
-	delay := s.reconnectBase << min(*fails-1, 4)
+	delay := s.reconnectBase << min(max(*fails-1, 0), 4)
 	if delay > s.reconnectMax || delay <= 0 {
 		delay = s.reconnectMax
 	}
@@ -1947,7 +1949,7 @@ func NewLister(cfg Config) (*Lister, error) {
 		Timeout:         connectTimeout,
 	}
 
-	address := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	address := remote.HostPort(cfg.Host, cfg.Port)
 	// dialContext bounds the handshake and surfaces the typed host-key errors
 	// intact (*HostKeyUnknownError drives the UI trust prompt).
 	client, err := dialContext(context.Background(), address, sshConfig)
@@ -2091,6 +2093,18 @@ func (l *Lister) Close() error {
 	return nil
 }
 
+// errListingTooLarge reports a listing longer than maxListingBytes.
+var errListingTooLarge = errors.New("remote listing is too large")
+
+// Limits of one browse command; variables so that tests can lower them.
+var (
+	// maxListingBytes keeps a hostile server from filling the memory.
+	maxListingBytes int64 = 64 << 20
+	// listTimeout ends a command on a connection that died silently: a Lister
+	// has no keepalive.
+	listTimeout = 60 * time.Second
+)
+
 // runCommand executes one bounded remote command and returns its stdout. The
 // command runs in a helper goroutine so a cancelled ctx or a concurrent Close
 // abandons a session parked on a black-holed connection instead of hanging the
@@ -2099,6 +2113,9 @@ func (l *Lister) runCommand(ctx context.Context, cmd string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("ssh: remote command cancelled before start: %w", err)
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
 
 	l.mu.Lock()
 	closed, stopCh := l.closed, l.stopCh
@@ -2171,9 +2188,14 @@ func abandonRemoteCommand(abortCh <-chan func()) {
 func drainRemoteCommand(stdout, stderr io.Reader, wait func() error) ([]byte, error) {
 	stderrCh := drainStderr(stderr)
 
-	out, rerr := io.ReadAll(stdout)
+	out, rerr := io.ReadAll(io.LimitReader(stdout, maxListingBytes+1))
 	if rerr != nil && !errors.Is(rerr, io.EOF) {
 		return nil, rerr
+	}
+
+	// No wait() here: the command is still writing, and the caller aborts it.
+	if int64(len(out)) > maxListingBytes {
+		return nil, fmt.Errorf("%w (over %d MB)", errListingTooLarge, maxListingBytes>>20)
 	}
 
 	if werr := wait(); werr != nil {

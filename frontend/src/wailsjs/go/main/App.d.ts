@@ -42,6 +42,8 @@ export function SaveFullLogAs(arg1:string):Promise<string>;
 
 export function SaveSearchResults(arg1:string):Promise<string>;
 
+export function HighlightRegex(arg1:string,arg2:Array<string>):Promise<Array<Array<number>>>;
+
 export function ValidateRegex(arg1:string):Promise<main.RegexValidationResult>;
 
 export function RemoveRecentFile(arg1:string):Promise<boolean>;
