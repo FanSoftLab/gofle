@@ -76,6 +76,11 @@ static highlightLineMulti(text: string, terms: { q: string; cls: string; isRegex
 Returns escaped HTML. A row shows at most 64 KB of a line, then a `… +N MB` marker.
 Where terms overlap, the later one wins.
 
+Regular expressions are matched by `App.HighlightRegex`, not by the browser.
+`setRegexMatcher(matcher)` connects it. Until the answer comes, the HTML has no regex
+marks and `LogHighlighter.pending` is true; listeners added with `onMatchesReady` then
+render those rows again.
+
 ### `AdvancedSearchBar`
 
 `toFilterMap(totalLines)` builds the filter object for `SearchLinesAdvanced`.

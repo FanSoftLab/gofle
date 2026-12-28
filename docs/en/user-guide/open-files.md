@@ -2,7 +2,7 @@
 
 > **Content type**: Task — open local log files in GoFLE.
 > **Audience**: All users
-> **Prerequisites**: [First Run](first-run.md) completed — GoFLE running
+> **Prerequisites**: [First Run](../getting-started/first-run.md) completed — GoFLE running
 > **Verified**: 2026-10-29 — tested on Linux, macOS, Windows
 
 ## Purpose
@@ -35,10 +35,10 @@ Open one or more local log files using the GUI, command line, drag-and-drop, or 
 
 ```bash
 # Single file
-./GoFLE /var/log/syslog
+gofle /var/log/syslog
 
 # Multiple files
-./GoFLE /var/log/syslog /var/log/auth.log /home/user/app.log
+gofle /var/log/syslog /var/log/auth.log /home/user/app.log
 
 # With GUI already running
 # Files open in new tabs in existing instance
@@ -68,8 +68,8 @@ GoFLE warns that the end is missing.
 - New tab created for each file
 - Tab shows file name (truncated if long)
 - Upper pane displays log content with line numbers
-- Status bar shows: file path, size, line count
-- Follow mode: "Tail: ACTIVE" (new lines appear automatically)
+- Status bar shows: file name, size, line count
+- Follow mode: "Follow: ACTIVE" (new lines appear automatically)
 
 ## Verification
 
@@ -82,7 +82,7 @@ GoFLE warns that the end is missing.
 
 | Symptom | Cause | Resolution |
 |---------|-------|------------|
-| "Permission denied" | No read access | Run `chmod +r /path/to/file` or use `sudo` |
+| "Permission denied" | No read access | Ask the owner for read access, or add your user to the group of the log |
 | File opens but empty | Binary file or encoding | GoFLE reads as UTF-8; binary files show replacement chars |
 | "not a regular file" | The path is a directory, device or pipe | Choose a log file |
 | Last line is missing | It has no line break yet | The line appears once the program writes the line break |

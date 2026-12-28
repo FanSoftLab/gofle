@@ -20,26 +20,24 @@ Automatically restore open tabs (local files, SSH, FTP) on next GoFLE launch.
 
 1. Open **Settings** (gear icon) → **Session** tab
 2. Enable **Remember open tabs** (default: on)
-3. (Optional) Adjust **Recent list size** and **Search history size**
-4. Close Settings
+3. Close Settings
 
-### Save Session Manually
+### Saving the Session
 
-Session saves automatically on clean exit. To force save:
-- Close all tabs except one, then close GoFLE
-- Or: session saves on each tab change (debounced)
+The session is saved when GoFLE closes.
+- No action is needed: the session is also saved after each change of the tabs
 
 ### Restore Session
 
 1. Launch GoFLE without file arguments:
    ```bash
-   ./GoFLE
+   gofle
    ```
 2. All previously open tabs restore:
    - Local files: reopen directly
-   - SSH tabs: reconnect (may prompt for password if key not saved)
-   - FTP tabs: reconnect (may prompt for password)
-3. Active tab, tab order, groups, scroll positions restored
+   - SSH tabs: reconnect with the saved login
+   - FTP tabs: reconnect with the saved login
+3. Active tab, tab order and groups are restored
 
 ### Startup Behavior Options
 
@@ -59,12 +57,12 @@ Session saves automatically on clean exit. To force save:
 ### Clear Saved Session
 
 **GUI**:
-- Settings → Session → **Clear saved session** (if button exists)
-- Or: close all tabs, exit, restart
+- Close all tabs, then close GoFLE
+- Or turn off **Remember open tabs**: this deletes the saved session
 
 **CLI**:
 ```bash
-gofle session clear
+gofle_cli session clear
 ```
 
 **Config file**:
@@ -82,7 +80,7 @@ gofle session clear
 1. Open 2 local files + 1 SSH connection
 2. Arrange tabs, create a group
 3. Exit GoFLE cleanly (close window)
-4. Launch `./GoFLE`
+4. Launch GoFLE again
 5. Confirm: 3 tabs open, group present, SSH reconnects
 
 ## Troubleshooting
@@ -92,8 +90,8 @@ gofle session clear
 | Tabs not restored | Setting disabled | Enable "Remember open tabs" in Settings → Session |
 | SSH tab fails to restore | Password not saved / key changed | Re-enter password; verify SSH key in `known_hosts` |
 | FTP tab fails to restore | Certificate not trusted | Accept certificate on reconnect |
-| Wrong tab active | Session data corrupted | Clear saved session (`gofle session clear`) |
-| Local file not found | File moved/deleted | Tab shows error; remove from Recent |
+| Wrong tab active | Session data corrupted | Clear saved session (`gofle_cli session clear`) |
+| "Tab not restored" message | File moved or deleted, or the server refused the login | Open the log again |
 
 ## Config Files Involved
 
@@ -107,5 +105,5 @@ gofle session clear
 
 - [Tabs and Groups](tabs-groups.md)
 - [Recent Files](../configuration/config-files.md#recentjson)
-- [Session Settings](../../configuration/settings-ui.md#session-settings)
-- [CLI Session Command](../../cli-reference/cli-commands.md#session)
+- [Session Settings](../configuration/settings-ui.md#session)
+- [CLI Session Command](../cli-reference/cli-commands.md#gofle_cli-session)

@@ -1,178 +1,85 @@
 # Coding Conventions
 
-> **Content type**: Reference — Go and TypeScript style guide for GoFLE.
+> **Content type**: Reference — code style for Go and TypeScript.
 > **Audience**: Contributors
-> **Verified**: 2026-10-29 — matches project practice
+> **Verified**: 2026-12-28 — matches `.golangci.yml` and `frontend/tsconfig.json`
 
 ## Purpose
 
-Consistent code style across Go backend and TypeScript frontend.
+Describe the rules that the code of GoFLE follows.
 
 ---
 
-## Go Conventions
+## Go
 
-### Formatting
+### Format and Names
 
-- `gofmt` / `gofumpt` — standard formatting
-- Line length: **no hard limit** (prefer < 120 cols)
-- `goimports` for import organization
+- Format the code with `gofmt`. There is no line length limit.
+- Name an error type with the `Error` suffix (`HostKeyUnknownError`) and an error variable
+  with the `Err` prefix (`ErrTabNotFound`).
 
-### Naming
+### Comments
 
-| Element | Convention | Example |
-|---------|------------|---------|
-| Packages | lowercase, single word | `indexer`, `search` |
-| Types | PascalCase | `FileIndexer`, `SearchRequest` |
-| Interfaces | PascalCase, often `-er` suffix | `Streamer`, `Lister` |
-| Functions/Methods | PascalCase (exported), camelCase (unexported) | `BuildIndex`, `updateIndex` |
-| Variables | camelCase | `lineCount`, `sshConfig` |
-| Constants | PascalCase or UPPER_SNAKE | `DefaultTimeout`, `MAX_LINES` |
-| Error types | `*Error` suffix | `CertMismatchError` |
-| Constructor | `New` + Type | `NewFileIndexer` |
+Start the comment of an exported name with that name. Explain why the code is written this
+way when it is not clear from the code itself.
 
-### Error Handling
+### Errors
 
-- Return `error` as last return value
-- Wrap with `fmt.Errorf("context: %w", err)` for chain
-- Use sentinel errors for expected failures: `var ErrNotFound = errors.New("not found")`
-- Custom error types for actionable errors (retry, auth, etc.)
-- Never ignore errors — use `_` only when intentionally discarded
+- Wrap an error with context: `fmt.Errorf("open index: %w", err)`.
+- Compare errors with `errors.Is` and `errors.As`, not by their text.
+- Do not write passwords and keys to the log or to an error text.
 
 ### Concurrency
 
-- Protect shared state with `sync.RWMutex` (see `App`, `FileIndexer`)
-- Prefer channels for ownership transfer
-- Use `errgroup` for parallel operations with cancellation
-- `context.Context` for cancellation/timeout propagation
+- `App` and each tab have their own mutex. Do not hold a tab lock during a long operation,
+  such as an export or a network call: copy what you need, then unlock.
+- Pass `context.Context` to operations that can be canceled.
 
-### Testing
+### Package Rules
 
-- Table-driven tests for multiple cases
-- `testify/assert` for assertions
-- `testify/mock` for interfaces
-- Test file: `*_test.go` in same package
-- Benchmark: `*_bench_test.go`
-
-### Documentation
-
-```go
-// FileIndexer builds a byte-offset index for random line access.
-// It uses pread for O(1) line reads without loading the full file.
-type FileIndexer struct { ... }
-
-// NewFileIndexer creates an indexer for the given file path.
-// Returns error if file cannot be opened.
-func NewFileIndexer(path string) (*FileIndexer, error) { ... }
-```
-
-- Every **exported** identifier has godoc
-- Start with identifier name
-- Explain **why** / behavior, not just what
-- Document side effects, concurrency, limitations
+- `pkg/ssh` and `pkg/ftp` implement the interfaces of `pkg/remote` and do not import each
+  other.
+- `pkg/indexer` uses only the standard library.
+- The backend never sends stored passwords to the frontend.
 
 ---
 
-## TypeScript Conventions
+## Linters
 
-### Formatting
+The settings are in `.golangci.yml` (golangci-lint 2.x). The file lists every enabled linter
+and explains which ones are left out and why.
 
-- `prettier` (configured in `frontend/package.json`)
-- 2 spaces, single quotes, trailing commas
-- Max line: 100 chars
+```bash
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
 
-### Naming
+golangci-lint config verify   # check .golangci.yml
+golangci-lint run             # report (also: make lint)
+golangci-lint run --fix       # fix what can be fixed (also: make lint-fix)
+```
 
-| Element | Convention | Example |
-|---------|------------|---------|
-| Files | kebab-case | `tab_manager.ts` |
-| Classes | PascalCase | `TabManager` |
-| Interfaces | PascalCase | `TabConfig` |
-| Types | PascalCase | `SearchRequest` |
-| Functions/Methods | camelCase | `createTab`, `getTabs` |
-| Variables | camelCase | `activeTabId` |
-| Constants | UPPER_SNAKE | `DEFAULT_TIMEOUT` |
-| CSS Classes | kebab-case | `.tab-bar`, `.hl-primary` |
-| Data Attributes | kebab-case | `data-i18n`, `data-tab-id` |
-
-### Types
-
-- Use generated `wailsjs/go/models.ts` for backend contracts
-- Define local types in `app_context.ts` for UI state
-- Prefer `interface` over `type` for object shapes
-- Discriminated unions for state:
-  ```typescript
-  type TabType = 'local' | 'ssh' | 'ftp'
-  ```
-
-### Reactivity
-
-- `app_context.ts` uses Proxy-based reactivity
-- Mutate via methods, not direct property assignment
-- Components subscribe via `watch` / `onMounted`
-
-### Event Handling
-
-- Backend → Frontend: Wails runtime events (`runtime.EventsOn`)
-- Frontend → Backend: Direct `window.go.main.App.*` calls
-- Component communication: Shared `AppContext` methods
-
-### CSS
-
-- CSS Custom Properties for theming (`--color-bg`, `--font-family`)
-- Themes in `style.css`: `[data-theme="dark"]`, `[data-theme="light"]`
-- Scoped styles per component (CSS Modules not used — global with prefixes)
-- Utility classes: `.flex`, `.hidden`, `.sr-only`
-
-### i18n
-
-- All user-facing strings in `i18n.ts`
-- HTML: `data-i18n="key"`, `data-i18n-title="key"`, `data-i18n-placeholder="key"`
-- TS: `t('key', { param: value })`
-- Plural forms: separate keys (`key`, `key_plural`)
+A `//nolint` comment must name the linter and give the reason:
+`//nolint:errorlint // compared directly on purpose`.
 
 ---
 
-## Git Conventions
+## TypeScript
 
-### Branch Naming
+- The code is checked in `strict` mode: `npx tsc --noEmit`.
+- There is no UI framework. Modules share state through `AppContext`.
+- Use the generated types from `frontend/src/wailsjs/go/models.ts` for backend data.
+- Escape every text from a log or a server before you put it into HTML.
 
-| Type | Pattern | Example |
-|------|---------|---------|
-| Feature | `feat/short-description` | `feat/ftp-transport` |
-| Fix | `fix/short-description` | `fix/ssh-timeout` |
-| Refactor | `refactor/short-description` | `refactor/search-engine` |
-| Docs | `docs/short-description` | `docs/cli-reference` |
-| Chore | `chore/short-description` | `chore/update-deps` |
+### Interface Texts
 
-### Commit Messages
-
-```
-<type>(<scope>): <subject>
-
-<body>
-
-<footer>
-```
-
-- **Subject**: Imperative, lowercase, no period, ≤ 72 chars
-- **Body**: Why, not what (optional)
-- **Footer**: Breaking changes, issue refs
+Add each text to both `frontend/src/i18n/en.json` and `uk.json`, and use the terms of the
+[glossary](../../glossary.md). In HTML, use `data-i18n="key"`; in code, use `t('key')`.
 
 ---
 
-## Code Review Checklist
+## Documentation
 
-- [ ] Go: `gofmt`, `go vet`, `golangci-lint` pass
-- [ ] TS: `prettier`, `tsc --noEmit`, `npm run test` pass
-- [ ] Tests added/updated for new behavior
-- [ ] Godoc for exported Go identifiers
-- [ ] Types for TS backend contracts (use generated)
-- [ ] No plaintext secrets in code or logs
-- [ ] Concurrency safe (mutexes, contexts)
-- [ ] Error handling complete (no ignored errors)
-- [ ] i18n keys for new UI strings
-- [ ] CHANGELOG entry if user-visible (conventional commit)
+- When the behavior changes, update the page in both `docs/en` and `docs/uk`.
+- Add a user-visible change to the `[Unreleased]` section of `CHANGELOG.md`.
 
 ---
 
@@ -181,5 +88,3 @@ func NewFileIndexer(path string) (*FileIndexer, error) { ... }
 - [Development Setup](dev-setup.md)
 - [Testing](testing.md)
 - [PR Workflow](pr-workflow.md)
-- [Go Style Guide](https://go.dev/doc/effective_go)
-- [TypeScript Style Guide](https://typescript-eslint.io/rules/)

@@ -2,7 +2,7 @@
 
 > **Content type**: Task — connect to a remote server via SSH and open a log file.
 > **Audience**: SREs, DevOps engineers, developers
-> **Prerequisites**: [First Run](first-run.md) — GoFLE running; SSH access to target host
+> **Prerequisites**: [First Run](../getting-started/first-run.md) — GoFLE running; SSH access to target host
 > **Verified**: 2026-10-29 — tested with OpenSSH servers
 
 ## Purpose
@@ -20,9 +20,8 @@ Stream a remote log file over SSH into GoFLE. The file is copied to a local temp
 
 ### 1. Open SSH Connection Dialog
 
-- Click the **Remote** button (cloud icon) in the toolbar, OR
-- Press `Ctrl+Shift+O` (if configured), OR
-- Use command line: `./GoFLE ssh://user@host:22/path/to/file`
+- Click the **Remote** button (cloud icon) in the toolbar
+- Select **SSH** from the Protocol dropdown
 
 ### 2. Fill Connection Form
 
@@ -47,37 +46,37 @@ Stream a remote log file over SSH into GoFLE. The file is copied to a local temp
 
 Click **Connect**.
 
-- First connection to unknown host: **Host Key Verification** dialog appears.
+- First connection to unknown host: **Unknown SSH Host** dialog appears.
   - Verify the SHA256 fingerprint matches your server.
   - Click **Trust Host** to save to `known_hosts` and proceed.
 - Connection establishes. Progress shows: "Connecting..." → "Downloading log..." → "Indexing..."
-- File opens in a new tab with SSH badge.
+- File opens in a new tab.
 
 ### 5. Use Like Local File
 
 - Search, follow, export work identically
 - Follow streams new lines as they are written
-- Tab shows SSH badge in Recent list
+- The log is listed on the SSH tab of the Recent list
 
 ## Command Line Alternative
 
 ```bash
 # Interactive viewer
-./GoFLE ssh://user@host:22/var/log/nginx/access.log
+gofle_cli ssh user@host --remote /var/log/nginx/access.log
 
 # With key auth
-./GoFLE ssh://user@host:22/var/log/nginx/access.log -k ~/.ssh/id_ed25519
+gofle_cli ssh user@host --remote /var/log/nginx/access.log -k ~/.ssh/id_ed25519
 
 # Dump to stdout (for piping)
-./GoFLE ssh://user@host:22/var/log/nginx/access.log --dump | grep ERROR
+gofle_cli ssh user@host --remote /var/log/nginx/access.log --dump | grep ERROR
 ```
 
 ## Expected Result
 
-- New tab with SSH badge opens
+- New tab opens
 - Remote file content appears in upper pane
 - Status bar shows remote path (e.g., `ssh://user@host/var/log/nginx/access.log`)
-- Follow mode active: "Tail: ACTIVE"
+- Follow mode active: "Follow: ACTIVE"
 - Search works on remote content
 
 ## Verification
@@ -105,18 +104,18 @@ Click **Connect**.
 | "Permission denied (publickey)" | Key not authorized | Add public key to `~/.ssh/authorized_keys` on server |
 | "Remote file not found" | Wrong path | Use **Browse...** to navigate and select |
 | Slow initial load | Large file, slow network | Wait for indexing; follow works after initial sync |
-| Follow not updating | Network issue / server not appending | Check SSH connection alive; increase timeout in Settings |
+| Follow not updating | Network issue / server not appending | GoFLE reconnects by itself; check that the file grows on the server |
 
 ## Security Notes
 
 - Passwords and key passphrases encrypted at rest with AES-256-GCM in `recent.json`; the key is in the OS credential store when available
-- Private key passphrase never stored
+- The private key file stays where it is; only its path is stored
 - Temp file: `os.CreateTemp("", "GoFLE-ssh-*.log")` — auto-deleted on tab close
-- No telemetry, no background connections
+- No telemetry
 
 ## Related Information
 
 - [Open Remote (FTP/FTPS)](open-remote-ftp.md)
-- [SSH Settings](../../configuration/settings-ui.md#remote-settings)
+- [SSH Settings](../configuration/settings-ui.md#remote)
 - [Troubleshooting SSH](../troubleshooting/ssh-connection.md)
-- [CLI SSH Command](../../cli-reference/cli-commands.md#ssh)
+- [CLI SSH Command](../cli-reference/cli-commands.md#gofle_cli-ssh-flags-host)

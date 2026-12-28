@@ -10,13 +10,13 @@ This page lists all verified requirements to build and run GoFLE on each platfor
 
 ## All Platforms
 
-| Requirement | Version | Verified | Notes |
-|-------------|---------|----------|-------|
-| Go | 1.27+ | Yes | Required for backend compilation |
-| Node.js | 18+ | Yes | Required for frontend build |
-| npm | 9+ | Yes | Bundled with Node.js |
-| Wails CLI v2 | latest | Yes | `go install github.com/wailsapp/wails/v2/cmd/wails@latest` |
-| Git | any | Yes | For cloning repository |
+| Requirement | Version | Notes |
+|-------------|---------|-------|
+| Go | 1.27+ | Required for backend compilation |
+| Node.js | 18+ | Required for frontend build |
+| npm | 9+ | Bundled with Node.js |
+| Wails CLI v2 | latest | `go install github.com/wailsapp/wails/v2/cmd/wails@latest` |
+| Git | any | For cloning repository |
 
 ## Linux (Native Build)
 
@@ -47,18 +47,18 @@ CGO must be enabled (default on Linux). The `build.sh` script handles this autom
 
 ## macOS
 
-| Requirement | Command | Verified |
-|-------------|---------|----------|
-| Xcode Command Line Tools | `xcode-select --install` | Yes |
+| Requirement | Command |
+|-------------|---------|
+| Xcode Command Line Tools | `xcode-select --install` |
 
 No additional system libraries required. WebView is provided by macOS.
 
 ## Windows
 
-| Requirement | Source | Verified |
-|-------------|--------|----------|
-| C Compiler (MSVC or MinGW) | [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) or [MinGW-w64](https://www.mingw-w64.org/) | Yes |
-| WebView2 Runtime | [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) | Yes |
+| Requirement | Source |
+|-------------|--------|
+| C Compiler (MSVC or MinGW) | [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) or [MinGW-w64](https://www.mingw-w64.org/) |
+| WebView2 Runtime | [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) |
 
 Wails v2 uses WebView2 on Windows. The runtime is included in Windows 11; install manually on Windows 10.
 
@@ -66,10 +66,10 @@ Wails v2 uses WebView2 on Windows. The runtime is included in Windows 11; instal
 
 The `./build.sh` script uses a Docker image with all dependencies pre-installed.
 
-| Requirement | Version | Verified |
-|-------------|---------|----------|
-| Docker | 20.10+ | Yes |
-| Docker BuildKit | Enabled | Yes |
+| Requirement | Version |
+|-------------|---------|
+| Docker | 20.10+ |
+| Docker BuildKit | Enabled |
 
 No host Go, Node.js, or system libraries required for Docker builds.
 

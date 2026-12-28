@@ -1,8 +1,8 @@
 # Keyboard Shortcuts Reference
 
-> **Content type**: Reference — complete keyboard shortcuts for GoFLE GUI and terminal viewer.
+> **Content type**: Reference — keyboard shortcuts of the desktop app.
 > **Audience**: All users
-> **Verified**: 2026-10-29 — matches actual keybindings in code
+> **Verified**: 2026-12-28 — matches the key handlers in the code
 
 ## Purpose
 
@@ -23,7 +23,7 @@ Letter shortcuts work with any keyboard layout, Cyrillic included.
 | `Ctrl+Tab` | Next tab | Global |
 | `Ctrl+Shift+Tab` | Previous tab | Global |
 | `Alt+1`–`Alt+9` | Jump to tab or group 1–9 | Global |
-| `Ctrl+Shift+T` | Reopen closed tab | Global |
+| `Ctrl+Shift+T` | Reopen a closed local file | Global |
 
 ### Search
 
@@ -38,6 +38,8 @@ Letter shortcuts work with any keyboard layout, Cyrillic included.
 | `\` | Focus AND field | Global |
 | `F3` / `Alt+↓` | Next match | Global |
 | `Shift+F3` / `Alt+↑` | Previous match | Global |
+| `n` / `p` | Next / previous match | Outside text fields |
+| `[` / `]` | First / last match | Outside text fields |
 | `Alt+Home` | First match | Global |
 | `Alt+End` | Last match | Global |
 
@@ -62,6 +64,9 @@ Letter shortcuts work with any keyboard layout, Cyrillic included.
 |----------|--------|---------|
 | `Ctrl+S` | Save search results | Global |
 | `Ctrl+Shift+S` | Save the whole log | Global |
+| `e` | Save the search results, or the whole log if there are none | Outside text fields |
+| `Ctrl+C` | Copy the selected text or lines | Log, results |
+| `Ctrl+Shift+C` | Copy the selected lines in full | Log, results |
 
 ### Dialogs & Forms
 
@@ -71,73 +76,11 @@ Letter shortcuts work with any keyboard layout, Cyrillic included.
 | `Enter` | Submit form / apply filter | Forms |
 | `Tab` / `Shift+Tab` | Next/previous field | Forms |
 
-## Terminal Viewer Shortcuts (CLI `gofle`)
+## Terminal Viewer
 
-### Navigation
+The keys of `gofle_cli` are in [CLI Viewer Keys](../cli-reference/cli-viewer-keys.md).
 
-| Key | Action |
-|-----|--------|
-| `↑` / `↓` | Scroll line by line |
-| `PgUp` / `PgDn` | Scroll page |
-| `Home` / `End` | Jump to top / bottom |
-| `g` | Go to line number |
-
-### Search
-
-| Key | Action |
-|-----|--------|
-| `/` | Start search |
-| `Alt+R` | Toggle Regex |
-| `Alt+I` | Toggle Invert |
-| `Alt+C` | Toggle Case |
-| `n` / `p` | Next / previous match |
-| `[` / `]` | First / last match |
-| `\` | Secondary AND filter |
-
-### Advanced Filters
-
-| Key | Action |
-|-----|--------|
-| `A` | Open Advanced Filters form |
-| `u` | Toggle Top Unique |
-| `P` | Search Presets |
-
-### Tabs & Groups
-
-| Key | Action |
-|-----|--------|
-| `Ctrl+Tab` / `Ctrl+PgDn` | Next tab |
-| `Ctrl+Shift+Tab` / `Ctrl+PgUp` | Previous tab |
-| `1`–`9` | Jump to tab N |
-| `T` | Open recent as new tab |
-| `t` | In recent picker: open as new tab |
-| `G` | Tab group (name/color) |
-| `Y` | Restore tabs from session |
-
-### View & Export
-
-| Key | Action |
-|-----|--------|
-| `r` | Toggle Results Only |
-| `s` / `m` | Split view / cycle view mode |
-| `f` | Toggle Follow |
-| `e` | Export (file or matches) |
-| `v` | Toggle view mode |
-
-### Settings & Help
-
-| Key | Action |
-|-----|--------|
-| `F2` / `,` | Settings |
-| `?` | Full help overlay |
-| `q` / `Ctrl+C` | Quit |
-
-### Clipboard
-
-| Key | Action |
-|-----|--------|
-| `Ctrl+C` | Copy selection |
-| `Ctrl+Shift+C` | Copy full lines |
+---
 
 ## Mouse Shortcuts
 
@@ -146,12 +89,11 @@ Letter shortcuts work with any keyboard layout, Cyrillic included.
 | Middle-click tab | Close tab |
 | Drag tab | Reorder tabs |
 | Drag splitter | Resize panes |
-| Double-click result | Jump to line in log |
+| Click result | Jump to line in log |
 | Right-click log/results | Context menu |
 | Right-click tab | Tab context menu |
 | Right-click group label | Group context menu |
 | Scroll wheel | Scroll pane |
-| `Ctrl` + Scroll | Zoom font size |
 
 ## Customization
 
@@ -165,4 +107,4 @@ Shortcuts are **not currently customizable**. They are hardcoded in:
 - [Advanced Search](search-advanced.md)
 - [Tabs and Groups](tabs-groups.md)
 - [Follow (Live Tail)](follow-tail.md)
-- [CLI Viewer Keys](../../cli-reference/cli-viewer-keys.md)
+- [CLI Viewer Keys](../cli-reference/cli-viewer-keys.md)

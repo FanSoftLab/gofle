@@ -75,7 +75,6 @@ Document every user-facing setting in the GoFLE Settings dialog.
 
 - Stored in `settings.json` in config directory
 - Changes apply immediately, without a restart
-- Exported/imported with config directory backup
 
 ## Config Directory Locations
 
@@ -89,4 +88,4 @@ Document every user-facing setting in the GoFLE Settings dialog.
 
 - [Config Files](config-files.md)
 - [Settings Reference](settings-reference.md)
-- [CLI Settings](../cli-reference/cli-commands.md#settings)
+- [CLI Settings](../cli-reference/cli-commands.md)

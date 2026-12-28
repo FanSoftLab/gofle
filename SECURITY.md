@@ -44,6 +44,9 @@ local user is trusted. Key security measures include:
 |------|----------------|
 | **SSH/FTP credentials** | Encrypted at rest with AES-256-GCM. The random 256-bit master key is kept in the OS credential store (Secret Service/KWallet, macOS Keychain, Windows Credential Manager) when available, else in `secret.key` (0600). Stored passwords are never sent to the UI: the backend fills them in on connect. "Remember passwords" can be turned off |
 | **Config files** | Directory forced to 0700 and files to 0600 on every start |
+| **Saved logins** | Used only for the same protocol, host, port and user. A password saved for FTPS is not sent over plain FTP |
+| **Untrusted servers** | SSH directory listings are limited to 64 MB; an FTP login is limited to 30 s and a directory listing to 60 s |
+| **Regular expressions** | Run in Go (RE2, linear time), including highlighting, so a pattern cannot freeze the window |
 | **SSH host keys** | Verified against OpenSSH `known_hosts`; TOFU on first connect with fingerprint confirmation |
 | **FTPS certificates** | Pinned in `~/.config/gofle/ftp_certs`; unknown certs require explicit trust |
 | **Temp files** | Remote logs streamed to `os.CreateTemp()` with `GoFLE-ssh-*.log` prefix; auto-deleted on tab close and on exit |

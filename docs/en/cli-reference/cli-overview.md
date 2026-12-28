@@ -1,122 +1,83 @@
 # CLI Overview
 
-> **Content type**: Concept — what the `gofle` CLI companion does and when to use it.
+> **Content type**: Concept — what `gofle_cli` does and when to use it.
 > **Audience**: Terminal users, automation scripts, SSH sessions
-> **Verified**: 2026-10-29 — matches `cmd/gofle/main.go`
+> **Verified**: 2026-12-28 — matches `cmd/gofle/main.go`
 
 ## Purpose
 
-The `gofle` CLI is a terminal companion to the GoFLE desktop app. It reuses the same Go backend (`pkg/indexer`, `pkg/search`, `pkg/remote`, `pkg/ssh`, `pkg/ftp`) to open logs — local or remote — in an interactive terminal viewer (Bubbletea), or dump remote files to stdout.
+`gofle_cli` is the terminal companion of the GoFLE desktop app. It opens local and remote
+logs in an interactive viewer, or prints a remote log to stdout. It uses the same Go
+packages as the desktop app, so indexing, search and remote access work the same way.
 
-## When to Use CLI
+---
 
-| Scenario | Use CLI |
-|----------|---------|
-| Quick log check over SSH without GUI | ✅ |
-| Pipe remote log to `grep`/`jq`/etc. | ✅ |
-| Headless server / no display | ✅ |
-| Automation / scripts | ✅ |
-| Full-featured interactive browsing | ✅ (Bubbletea viewer) |
-| Multiple files with tabs/groups | ❌ Use GUI |
-| Visual search highlighting | ❌ Use GUI |
-| Drag-and-drop / file associations | ❌ Use GUI |
+## When to Use It
+
+| Task | Tool |
+|------|------|
+| Read a log on a server without a display | `gofle_cli` |
+| Send a remote log to `grep`, `jq` or another program | `gofle_cli ssh … --dump` |
+| Search, follow, filters, tabs and presets | Both |
+| Drag-and-drop, file associations, context menus | Desktop app |
+
+---
 
 ## Installation
 
+Take the archive for your system from the
+[latest release](https://github.com/FanSoftLab/gofle/releases/latest), or build it
+(Go 1.27+):
+
 ```bash
-# Build from source (requires Go 1.27+)
-go build ./cmd/gofle
-# Binary at ./gofle
-
-# Or run directly
-go run ./cmd/gofle [args]
+go build -o gofle_cli ./cmd/gofle
 ```
 
-**Note**: Module path is `GoFLE` (not proxy-resolvable). `go install GoFLE/cmd/gofle@latest` will not work. Build locally.
+`go install …@latest` does not work: a module proxy cannot resolve the module path
+`GoFLE`. Build from a clone.
 
-## Architecture
+---
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    gofle CLI                            │
-├─────────────────────────────────────────────────────────┤
-│  cobra CLI commands: ssh, ftp, recent, presets, session │
-│  Bubbletea interactive viewer (tabs, search, follow)   │
-└─────────────────────────────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────┐
-│              Shared Go Backend (pkg/*)                  │
-├─────────────────────────────────────────────────────────┤
-│  pkg/indexer   pkg/search   pkg/remote   pkg/ssh       │
-│  pkg/ftp       pkg/config   pkg/logging   pkg/version  │
-└─────────────────────────────────────────────────────────┘
-```
-
-Same backend as GUI → identical search, indexing, remote streaming behavior.
-
-## Command Surface
+## Commands
 
 | Command | Description |
 |---------|-------------|
-| `gofle [target]` | Open local file or `ssh://`/`ftp://` URL in interactive viewer. No arg = help. |
-| `gofle version` | Print version. |
-| `gofle ssh [flags] <host>` | Connect via SSH, stream remote file. Default: viewer. `--dump` = stdout. No `--remote` = browse remote FS. |
-| `gofle ftp [flags] <host>` | Same as SSH, over FTP/FTPS. `--tls explicit|implicit` for FTPS. |
-| `gofle recent` | Interactive recent-file picker (shared with GUI). |
-| `gofle recent open <n>` | Reopen recent entry `<n>` in viewer (non-interactive). |
-| `gofle recent clear` | Clear recent list. |
-| `gofle presets` / `list` | List shared search presets. |
-| `gofle presets import <file.json>` | Import presets from an exported file. |
-| `gofle presets export [file.json]` | Export presets as JSON (stdout or file). |
-| `gofle session show` | List tabs in saved session. |
-| `gofle session restore` | Open saved session, auto-load all tabs. |
-| `gofle session clear` | Clear saved session. |
+| `gofle_cli [target]` | Open a file or a saved `ssh://` / `ftp://` log |
+| `gofle_cli ssh`, `gofle_cli ftp` | Connect to a server and open a file |
+| `gofle_cli recent` | Recent logs |
+| `gofle_cli presets` | Search presets |
+| `gofle_cli session` | Saved tabs |
+| `gofle_cli version` | Version |
 
-## Shared State with GUI
+All flags are in [CLI Commands](cli-commands.md).
 
-| State | Shared Via | Location |
-|-------|------------|----------|
-| Recent files | `recent.json` | Config directory |
-| Search presets | `search_presets.json` | Config directory |
-| Saved session | `saved_session.json` | Config directory |
-| Settings | `settings.json` | Config directory (viewer settings only) |
+---
 
-## Viewer Modes
+## Files Shared with the Desktop App
 
-| Flag | Behavior |
-|------|----------|
-| (none) / `--view` | Stream and open in interactive terminal viewer (default) |
-| `--dump` | Stream and print to stdout (for piping) |
+| Data | File |
+|-------|----------|
+| Settings | `settings.json` |
+| Recent logs and saved logins | `recent.json` |
+| Open tabs | `saved_session.json` |
+| Search presets | `search_presets.json` |
+| Trusted servers | `known_hosts`, `ftp_certs` |
 
-Root-level targets (`gofle /path`, `gofle ssh://...`) always open viewer; no dump mode.
+The files are in the [config directory](../configuration/config-files.md#config-directory).
 
-## Password Handling
+---
 
-- No `--password` flag
-- Password prompted interactively on terminal (`Password:`, no echo)
-- Secret never in shell history or process listings
-- SSH key passphrase prompted similarly
+## Trust in Servers
 
-## Host Key / Certificate Trust
+- For an unknown SSH host key or FTPS certificate, the CLI shows the fingerprint and asks
+  `Trust this host? (y/N)`. After `y` it saves the key and connects.
+- If a saved key or certificate changed, the CLI refuses to connect.
 
-- First unknown SSH host key: fingerprint shown, prompt `Trust this host? (y/N)`
-- First unknown FTPS cert: fingerprint shown, prompt to trust
-- On accept: written to `known_hosts` / `ftp_certs`, connection retried
-- Changed key/cert: rejected as possible MITM, never auto-trusted
-
-## Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| `0` | Success |
-| `1` | General error (invalid args, connection failed, etc.) |
-| `2` | Usage error (invalid flags) |
-| `130` | Interrupted (Ctrl+C) |
+---
 
 ## Related Information
 
 - [CLI Commands](cli-commands.md)
 - [CLI Viewer Keys](cli-viewer-keys.md)
 - [CLI Examples](cli-examples.md)
-- [GUI User Guide](../user-guide/index.md)
+- [Open Files](../user-guide/open-files.md)

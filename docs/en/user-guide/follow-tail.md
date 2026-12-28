@@ -21,8 +21,7 @@ Keep the log view at the end of the file as new lines are appended (local) or ar
 - Click the **Follow** button (down arrows icon) in toolbar, OR
 - Press `F` key
 
-Button state changes: icon fills, tooltip shows "Tail: ACTIVE"
-Status bar shows: **Tail: ACTIVE**
+Status bar shows: **Follow: ACTIVE**
 
 ### Disable Follow
 
@@ -30,8 +29,7 @@ Status bar shows: **Tail: ACTIVE**
 - Press `F` key, OR
 - Scroll up in the log pane (automatically pauses follow)
 
-Button state: icon outline, tooltip shows "Tail: PAUSED"
-Status bar shows: **Tail: PAUSED**
+Status bar shows: **Follow: PAUSED**
 
 ### Behavior
 
@@ -65,8 +63,8 @@ login. Open the log again in that case.
 
 | Action | Follow State |
 |--------|--------------|
-| Scroll down to bottom | Follow resumes (Tail: ACTIVE) |
-| Scroll up (away from bottom) | Follow pauses (Tail: PAUSED) |
+| Scroll down to bottom | Follow resumes (Follow: ACTIVE) |
+| Scroll up (away from bottom) | Follow pauses (Follow: PAUSED) |
 | Click result in results pane | Follow pauses |
 | Press `F` | Toggles follow on/off |
 | New lines arrive while scrolled up | Lines buffered; follow resumes when scroll to bottom |
@@ -92,13 +90,13 @@ Configure in **Settings → Viewer → Follow (tail)**:
 
 ## Verification
 
-1. Open a log file that is actively written (e.g., `tail -f /var/log/syslog` in another terminal)
+1. Open a log file that is actively written (for example an application log)
 2. Enable Follow (`F`)
-3. Confirm "Tail: ACTIVE" in status bar
-4. Write a line to the file: `echo "TEST LINE" >> /var/log/syslog`
+3. Confirm "Follow: ACTIVE" in status bar
+4. Write a line to the file: `echo "TEST LINE" >> app.log`
 5. Confirm "TEST LINE" appears at bottom automatically
-6. Scroll up — confirm "Tail: PAUSED"
-7. Scroll to bottom — confirm "Tail: ACTIVE"
+6. Scroll up — confirm "Follow: PAUSED"
+7. Scroll to bottom — confirm "Follow: ACTIVE"
 
 ## Troubleshooting
 
@@ -115,5 +113,5 @@ Configure in **Settings → Viewer → Follow (tail)**:
 - [Open Files](open-files.md)
 - [Open Remote (SSH)](open-remote-ssh.md)
 - [Open Remote (FTP/FTPS)](open-remote-ftp.md)
-- [Viewer Settings](../../configuration/settings-ui.md#viewer-settings)
-- [Remote Settings](../../configuration/settings-ui.md#remote-settings)
+- [Viewer Settings](../configuration/settings-ui.md#viewer)
+- [Remote Settings](../configuration/settings-ui.md#remote)

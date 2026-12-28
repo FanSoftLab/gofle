@@ -2,7 +2,7 @@
 
 > **Content type**: Task — launch GoFLE and open your first log file.
 > **Audience**: All users
-> **Prerequisites**: [Installation complete](install-docker.md) — binary available at `./GoFLE` or `build/bin/GoFLE`
+> **Prerequisites**: [Installation complete](install-docker.md) — the `gofle` binary is in `dist/` (Docker build) or `build/bin/` (local build)
 > **Verified**: 2026-10-29 — tested on Linux, macOS, Windows
 
 ## Purpose
@@ -15,9 +15,8 @@ Launch GoFLE for the first time and open a log file using the GUI or command lin
 
 1. Start GoFLE:
    ```bash
-   ./GoFLE
-   # or
-   ./build/bin/GoFLE
+   ./dist/gofle        # Docker build
+   ./build/bin/gofle   # local build
    ```
 
 2. The main window opens with an empty state showing:
@@ -30,35 +29,34 @@ Launch GoFLE for the first time and open a log file using the GUI or command lin
    - Press `Ctrl+O` and select one or more files, OR
    - Click the **Open** toolbar button (folder icon)
 
-4. The file opens in a new tab. The line-offset index builds instantly (shows "Indexing..." briefly). The log content appears in the upper pane.
+4. The file opens in a new tab. The line-offset index is built first; for a large file this takes a few seconds. The log content appears in the upper pane.
 
 ### Option 2: Open File from Command Line
 
 ```bash
-# Open one or more files directly
-./GoFLE /var/log/syslog /home/user/app.log
+# Open one or more files in the desktop app
+gofle /var/log/syslog /home/user/app.log
 
-# Open remote file via SSH
-./GoFLE ssh://user@host:22/var/log/nginx/access.log
-
-# Open remote file via FTP
-./GoFLE ftp://user@host:21/path/to/log.txt
+# Open a remote file in the terminal viewer
+gofle_cli ssh user@host --remote /var/log/nginx/access.log
+gofle_cli ftp user@host --remote /path/to/log.txt
 ```
 
-Each argument opens in a separate tab.
+The desktop app opens each file in its own tab. It takes local files only; open remote
+logs with the **Open remote log** button or with `gofle_cli`.
 
 ## Expected Result
 
 - GoFLE window opens
 - Selected file(s) load in tabs
 - Status bar shows file name, size, line count
-- Follow button shows "Tail: ACTIVE" (new lines appear automatically)
+- Follow button shows "Follow: ACTIVE" (new lines appear automatically)
 
 ## Verification
 
 1. Open a known log file (e.g., `/var/log/syslog` or any `.log` file)
 2. Confirm log lines appear in upper pane
-3. Type a search term in the search box (bottom toolbar)
+3. Type a search term in the search box (in the toolbar)
 4. Press `Enter` — results appear in lower pane
 5. Press `F` — follow toggles (status bar changes)
 
@@ -81,4 +79,4 @@ Each argument opens in a separate tab.
 
 - [Open Files](../user-guide/open-files.md)
 - [Search Basics](../user-guide/search-basics.md)
-- [Configuration](../../configuration/settings-ui.md)
+- [Configuration](../configuration/settings-ui.md)

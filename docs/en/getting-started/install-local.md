@@ -33,7 +33,7 @@ This creates `frontend/dist/` with production assets. The Go binary embeds this 
 ```bash
 wails build
 ```
-Binary created at `build/bin/GoFLE`.
+Binary created at `build/bin/gofle`.
 
 **Development build (with hot reload and dev tools):**
 ```bash
@@ -43,32 +43,35 @@ Runs the app connected to Vite dev server. Frontend changes hot-reload automatic
 
 **Cross-platform build:**
 ```bash
-wails build -platform windows/amd64,darwin/arm64,linux/amd64
+wails build -platform windows/amd64
 ```
-Requires Go cross-compilation setup. CGO disabled for cross-builds (no GTK on non-Linux).
+Wails builds the macOS app only on macOS and the Linux app only on Linux.
+
+**Terminal viewer:**
+
+```bash
+go build -o gofle_cli ./cmd/gofle
+```
+
+This needs only Go, not the frontend or CGO.
 
 ## Expected Result
 
-- Production binary at `build/bin/GoFLE` (or `build/bin/GoFLE.exe` on Windows)
-- Development server running at `http://localhost:34115` (with `wails dev`)
+- Production binary at `build/bin/gofle` (or `build/bin/gofle.exe` on Windows)
+- With `wails dev`, a window with the development build
 
 ## Verification
 
 ```bash
-# Production binary
-./build/bin/GoFLE --version
-
-# Development mode
-# Opens app window with dev tools (F12)
+./build/bin/gofle /var/log/syslog
 ```
 
 ## Binary Location Note
 
 | Build Method | Binary Location |
 |--------------|-----------------|
-| `./build.sh` (Docker) | `./GoFLE` (repository root) |
-| `wails build` (local) | `build/bin/GoFLE` |
-| `wails dev` | Runs in memory, no persistent binary |
+| `./build.sh` (Docker) | `dist/gofle`, `dist/gofle_cli` |
+| `wails build` (local) | `build/bin/gofle` |
 
 ## Troubleshooting
 

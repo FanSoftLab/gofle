@@ -20,14 +20,14 @@ Build a production GoFLE binary using the reproducible Docker build. This is the
 1. Clone the repository:
    ```bash
    git clone https://github.com/FanSoftLab/gofle.git
-   cd GoFLE
+   cd gofle
    ```
 
 2. Build the native Linux binary (default):
    ```bash
    ./build.sh
    ```
-   The binary appears at `./GoFLE` in the repository root.
+   The desktop app `gofle` and the terminal viewer `gofle_cli` appear in `./dist/`.
 
 3. (Optional) Build for multiple platforms:
    ```bash
@@ -53,25 +53,26 @@ Build a production GoFLE binary using the reproducible Docker build. This is the
 | `-os` | `linux` \| `mac` \| `windows` \| `all` | `linux` | Target operating system |
 | `-arch` | `amd64` \| `arm64` \| `all` | `amd64` | Target architecture |
 | `-run-tests` | (flag) | off | Run `go test ./...` and `go vet` before building |
-| `-target` | `gui` \| `cli` \| `all` | `all` | Build targets |
-| `-v` | version string | git tag | Version to embed in binary |
+| `-target` | `gui` \| `cli` \| `all` | `all` | Desktop app, terminal viewer or both |
+| `-v` | version string | from git | Version to embed in the binaries |
+| `-cli-name` | file name | `gofle_cli` | Name of the CLI binary |
+| `-no-cache` | (flag) | off | Ignore the Docker cache |
 | `-h` | — | — | Show help |
 
 ## Expected Result
 
-- Single binary at `./GoFLE` (Linux) or `./dist/` (multi-platform)
+- Binaries and `checksums.txt` in `./dist/`
 - Binary includes embedded frontend assets
-- Binary runs without external dependencies
+- The desktop app needs only WebKitGTK 4.1 (Linux) or WebView2 (Windows); `gofle_cli` needs nothing
 
 ## Verification
 
 ```bash
-# Check binary exists and runs
-./GoFLE --version
-# Output: GoFLE version v2.x.x (or dev)
+# Check the version
+./dist/gofle_cli version
 
-# Check help
-./GoFLE --help
+# Start the desktop app
+./dist/gofle
 ```
 
 ## Troubleshooting
@@ -81,11 +82,11 @@ Build a production GoFLE binary using the reproducible Docker build. This is the
 | `docker: command not found` | Docker not installed | Install Docker from [docker.com](https://docker.com) |
 | `permission denied` | User not in docker group | Run `sudo usermod -aG docker $USER` and re-login |
 | `buildx failed` | BuildKit not enabled | Export `DOCKER_BUILDKIT=1` or run `docker buildx create --use` |
-| Binary not found at `./GoFLE` | Wrong working directory | Run `./build.sh` from repository root |
+| A desktop app target is skipped | It cannot be cross-compiled | From Linux only `linux/amd64` and `windows/amd64` are built. Build the others on the target system |
 
 ## Related Information
 
 - [Local Build](install-local.md)
 - [Linux Package Install](install-linux.md)
 - [First Run](first-run.md)
-- [Release Process](../../release/release-process.md)
+- [Release Process](../release/release-process.md)

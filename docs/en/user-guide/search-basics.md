@@ -49,15 +49,14 @@ Click the toggle buttons or use keyboard shortcuts.
 ### 4. Execute Search
 
 - Press `Enter` in search field, OR
-- Click the search icon (magnifying glass), OR
-- Search runs automatically after brief debounce
+- Wait: the search starts by itself shortly after you stop typing
 
 ### 5. View Results
 
 - Results appear in the **results pane** (lower pane by default)
 - Each result shows: line number, matching line content
 - Click a result to jump to that line in the full log (upper pane)
-- Counter shows: "X matches of Y lines"
+- Counter shows: "matches / lines in the file"
 
 ### 6. Navigate Matches
 
@@ -70,7 +69,7 @@ Click the toggle buttons or use keyboard shortcuts.
 
 ### 7. Use AND Field (Secondary Filter)
 
-- Enter text in the **AND field** (right field, labeled "AND")
+- Enter text in the **AND field** (right field, labeled "AND" or "OR")
 - **AND**: both patterns must match on the same line
 - **OR**: at least one of them must match (switch in the dropdown)
 - If only this field is filled in, it is searched on its own
@@ -91,7 +90,7 @@ AND: database
 ## Expected Result
 
 - Results pane populated with matching lines
-- Matching terms highlighted in both panes (configurable)
+- Matches of the main query highlighted in the log pane; second-field, Nearby and Exclude terms in both panes (configurable)
 - Line numbers shown in results
 - Full log pane jumps to selected result line
 
@@ -122,13 +121,12 @@ AND: database
 |---------|-------|------------|
 | No results | Pattern not in file | Check spelling; try broader pattern |
 | Regex error (red field) | Invalid RE2 syntax | Fix regex; escape special chars: `. * + ? ^ $ ( ) [ ] { } | \` |
-| Search slow on huge file | First search builds cache | Subsequent searches faster (regex cached) |
-| Results not jumping | Line wrap enabled | Disable Word Wrap in Settings → Viewer |
-| AND field ignored | Primary empty + advanced filters | Advanced filters apply post-primary; AND still works |
+| Search slow on huge file | The whole file is read | Use the Range filter: "Last N lines of file" |
+| Second field widens the results | It is set to OR | Switch it to AND |
 
 ## Related Information
 
 - [Advanced Search](search-advanced.md)
 - [Search Presets](search-presets.md)
 - [Keyboard Shortcuts](keyboard-shortcuts.md)
-- [Search Settings](../../configuration/settings-ui.md#search-settings)
+- [Search Settings](../configuration/settings-ui.md#search)

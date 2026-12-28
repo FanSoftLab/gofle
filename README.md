@@ -19,7 +19,7 @@ A desktop app and a terminal viewer for Linux and Windows. Builds on macOS.
 [Remote logs](#remote-logs-ssh-and-ftp) ·
 [Terminal viewer](#terminal-viewer) ·
 [Build](#building-from-source) ·
-[Docs](docs/index.md)
+[Docs](docs/index.md) · [Документація](docs/uk/index.md)
 
 <img src="assets/gui-dark.png" alt="GoFLE window in the dark theme: api.log on the left with matches for the regex timeout|refused highlighted, the list of matching lines on the right" width="100%">
 
@@ -191,7 +191,7 @@ and has no `--password` flag, so passwords stay out of the shell history.
 | `gofle_cli recent` | Interactive recent-file picker. |
 | `gofle_cli recent open <n>` | Reopen entry `<n>`. |
 | `gofle_cli recent clear` | Clear the recent list. |
-| `gofle_cli presets` / `list` | List search presets. |
+| `gofle_cli presets` | List search presets. |
 | `gofle_cli presets import <file.json>` | Import presets from an export. |
 | `gofle_cli presets export [file.json]` | Export presets to stdout or a file. |
 | `gofle_cli session show` | List tabs in the saved session. |
@@ -210,7 +210,7 @@ Flags for `ssh` / `ftp`:
 | `--view` | Open in the viewer (default). |
 | `--dump` | Print to stdout instead. |
 | `--insecure-accept-host-key` | Trust an unknown host key / certificate without asking. |
-| `--tls` | FTP only: `""` (plain), `explicit`, `implicit`. |
+| `--tls` | FTP only: `explicit` (default), `implicit`, `none` (plain FTP). |
 
 Root targets (`gofle_cli <file>`, `gofle_cli ssh://…`) always open the viewer.
 `gofle_cli --help` is the authoritative reference.
@@ -262,7 +262,7 @@ Root targets (`gofle_cli <file>`, `gofle_cli ssh://…`) always open the viewer.
 | `saved_session.json` | Open tabs and groups, when "save tabs on exit" is on |
 | `search_presets.json` | Search presets (desktop app and CLI) |
 | `known_hosts`, `ftp_certs` | Trusted SSH host keys and FTPS certificates |
-| `gofle.log` | Application log |
+| `gofle.log`, `gofle.log.1` | Application log, up to 5 MB, and its previous part |
 
 ## Security
 
@@ -285,7 +285,7 @@ Details and reporting: [SECURITY.md](SECURITY.md).
 `build.sh` builds the GUI and CLI inside a container, so the host needs only Docker.
 
 ```bash
-./build.sh                                  # linux/amd64 → ./gofle
+./build.sh                                  # linux/amd64 → ./dist/
 ./build.sh -os all -arch all                # all targets → ./dist/
 ./build.sh -run-tests -os linux -arch amd64 # go test + go vet first
 ```
@@ -416,7 +416,7 @@ gofle/
 │   └── logging/           # slog setup (stderr + gofle.log)
 ├── frontend/src/          # TypeScript UI: scroller, tabs, search, settings, i18n
 ├── scripts/               # install / update / uninstall / release / licenses
-├── docs/                  # mkdocs site (en / uk)
+├── docs/                  # documentation (en / uk)
 ├── build.sh, Dockerfile   # Reproducible Docker build
 └── build/                 # App icons
 ```

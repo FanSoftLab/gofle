@@ -52,15 +52,15 @@ Window: 15
 
 ### 3. Levels Filter
 
-**Purpose**: Filter by log level heuristic.
+**Purpose**: Filter by the level marker found near the start of the line.
 
 **Configuration**:
 1. Click **Levels** chip
 2. Select one or more levels:
-   - **ERROR** — includes FATAL, CRITICAL, PANIC
+   - **ERROR** — includes FATAL and PANIC
    - **WARN** — includes WARNING
    - **INFO**
-   - **DEBUG** — includes TRACE, DBG
+   - **DEBUG**
    - **OTHER** — lines not matching known markers
 3. Click **Apply**
 
@@ -104,8 +104,8 @@ To: 2026-10-07
 ```
 healthcheck
 metrics
-/GET \/health/
-→ Removes lines containing "healthcheck", "metrics", or matching the regex
+GET /health
+→ Removes lines containing "healthcheck", "metrics", or "GET /health"
 ```
 
 ### 6. Range Filter
@@ -116,13 +116,12 @@ metrics
 1. Click **Range** chip
 2. Select **Mode**:
    - **Entire file** — default, no position limit
-   - **From cursor down** — from visible line in log pane downward
-   - **Up to cursor** — from file start to visible line
-   - **Line numbers** — specific start/end line numbers
-   - **Last N lines** — tail of file only
-3. For Line numbers: enter **Start line** (1-based) and **End line** (0 = EOF)
-4. For Last N lines: enter number of trailing lines
-5. Click **Apply**
+   - **From cursor down** — from the first visible line of the log pane to the end
+   - **Last N lines of file** — only the end of the file; enter how many lines
+3. Click **Apply**
+
+**Line numbers** appears here only when a preset made in the CLI viewer sets a range by
+line numbers.
 
 **Use cases**:
 - **From cursor down**: Scroll to incident area, then search only below
@@ -159,7 +158,7 @@ metrics
 3. Filters apply and search re-runs
 
 **Manage**:
-- **Delete**: hover preset, click ×
+- **Delete**: click **×** next to the preset
 - Stored in `search_presets.json`, shared with the CLI
 
 ## Expected Result
@@ -194,12 +193,12 @@ Filters apply in this order:
 | Nearby finds nothing | Pattern not in window | Increase window; check mode (Before/After/Either) |
 | Time filter removes all | Timestamps not parsed | Disable "Require timestamp"; check log timestamp format |
 | Exclude not working | Regex not enabled | Enable "As regex" for regex patterns |
-| Range "From cursor" wrong | Cursor not in log pane | Click in upper (log) pane first |
+| Range "From cursor down" starts in the wrong place | It starts at the first visible line | Scroll the log to the line you need, then click **Apply** |
 | Top shows few results | Limit too low | Increase Top limit in Settings → Search |
 
 ## Related Information
 
 - [Search Basics](search-basics.md)
 - [Search Presets](search-presets.md)
-- [Search Settings](../../configuration/settings-ui.md#search-settings)
+- [Search Settings](../configuration/settings-ui.md#search)
 - [Keyboard Shortcuts](keyboard-shortcuts.md)

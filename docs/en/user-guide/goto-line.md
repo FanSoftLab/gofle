@@ -19,7 +19,7 @@ Navigate directly to a known line number in the full log pane.
 ### Open Go to Line Dialog
 
 - Press `Ctrl+G`, OR
-- Click **Go to Line** in tab context menu (right-click tab → Go to Line)
+- Click **Go to Line** in the log context menu (right-click a line in the log → Go to Line)
 
 ### Enter Line Number
 
@@ -30,7 +30,7 @@ Navigate directly to a known line number in the full log pane.
 ### Result
 
 - Full log pane scrolls to the specified line
-- Line highlighted briefly
+- Line highlighted
 - Line number visible in line number column (if enabled)
 
 ### Line Number Limits
@@ -60,11 +60,10 @@ Navigate directly to a known line number in the full log pane.
 |---------|-------|------------|
 | "Enter a valid line number" | Input out of range | Check max lines in dialog; enter 1–max |
 | Dialog doesn't open | Shortcut conflict | Check `Ctrl+G` not overridden; use context menu |
-| Jumps to wrong line | Line wrap enabled | Disable Word Wrap in Settings → Viewer |
-| Line number column missing | Setting disabled | Enable "Line numbers" in Settings → Viewer |
+| Line number column missing | Setting disabled | Enable "Line numbers" in Settings → Appearance |
 
 ## Related Information
 
 - [Keyboard Shortcuts](keyboard-shortcuts.md)
-- [Viewer Settings](../../configuration/settings-ui.md#viewer-settings)
-- [Search Results Navigation](search-basics.md#navigate-matches)
+- [Viewer Settings](../configuration/settings-ui.md#viewer)
+- [Search Results Navigation](search-basics.md#6-navigate-matches)

@@ -1,12 +1,13 @@
 # CLI Viewer Keybindings
 
-> **Content type**: Reference — all keybindings in the `gofle` terminal viewer.
+> **Content type**: Reference — keys of the `gofle_cli` terminal viewer.
 > **Audience**: CLI users
-> **Verified**: 2026-10-29 — matches `cmd/gofle/internal/tui/*.go`; Mouse Support section verified 2026-12-18 (`mouse.go`)
+> **Verified**: 2026-12-28 — matches `cmd/gofle/internal/tui/*.go`
 
 ## Purpose
 
-Complete keybinding reference for the Bubbletea-based interactive terminal viewer.
+List the keys and mouse actions of the terminal viewer. Press `?` in the viewer for a
+short version.
 
 ---
 
@@ -14,189 +15,138 @@ Complete keybinding reference for the Bubbletea-based interactive terminal viewe
 
 | Key | Action |
 |-----|--------|
-| `↑` / `↓` | Scroll line by line |
-| `PgUp` / `PgDn` | Scroll page |
-| `Home` / `End` | Jump to top / bottom |
-| `g` | Go to line (prompts for number) |
+| `↑` / `↓`, `k` / `j` | Scroll by one row |
+| `←` / `→`, `h` / `l` | Scroll sideways |
+| `PgUp` / `PgDn`, `Ctrl+U` / `Ctrl+D` | Scroll by one page |
+| `Home` / `End` | Go to the top or the bottom |
+| `g` | Go to a line number |
+| `Tab` | Move between the log and the results |
+
+---
 
 ## Search
 
 | Key | Action |
 |-----|--------|
-| `/` | Start search (opens search input at bottom) |
-| `Enter` (in search) | Execute search |
-| `Esc` (in search) | Cancel search input |
-| `Alt+R` | Toggle Regex mode |
-| `Alt+I` | Toggle Invert Match |
-| `Alt+C` | Toggle Match Case |
-| `n` / `p` | Next / Previous match |
-| `[` / `]` | First / Last match |
-| `\` | Secondary AND filter (opens AND input) |
+| `/` | Open the search field |
+| `\` | Open the AND field |
+| `Tab` (in a field) | Switch between the two fields |
+| `Alt+R`, `Alt+I`, `Alt+C` | Regex, invert match, match case |
+| `n` / `p`, `F3` / `Shift+F3` | Next or previous match |
+| `[` / `]` | First or last match |
+| `x`, `Esc` | Clear the search |
 
-## Advanced Filters
+Prefixes in the search field: `/pattern` is a regular expression, `!pattern` inverts the
+match, `i:pattern` ignores case.
 
-| Key | Action |
-|-----|--------|
-| `A` | Open Advanced Filters form (Nearby, Levels, Time, Exclude, Range, Top, Presets) |
-| `u` | Toggle Top Unique overlay |
-| `P` | Open Search Presets (load/save/delete) |
+---
 
-## Tabs & Groups
+## Filters and Presets
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+Tab` / `Ctrl+PgDn` | Next tab |
-| `Ctrl+Shift+Tab` / `Ctrl+PgUp` | Previous tab |
-| `1`–`9` | Jump to tab N |
-| `T` | Open Recent list → open selection as new tab |
-| `t` | In Recent picker: open highlighted as new tab |
-| `G` | Tab Group — name/color for active tab |
-| `Y` | Restore tabs from saved session |
-| `Ctrl+W` | Close current tab (last tab quits) |
+| `A` | Advanced filters: Exclude, Nearby, Levels, Time, line range, context |
+| `u` | Top unique; `Enter` goes to the first such line |
+| `P` | Search presets |
 
-## View & Export
+In the filter form, `Tab` or arrows move between fields, `Enter` applies, `Ctrl+X` clears
+the form, `Esc` cancels.
 
-| Key | Action |
-|-----|--------|
-| `r` | Toggle Results Only view (filter mode) |
-| `s` / `m` | Split view / cycle view mode (Log+Results / Results Only / Log Only) |
-| `f` | Toggle Follow (Tail) |
-| `e` | Export — opens export dialog (whole file or matches) |
-| `v` | Toggle view mode |
+In the preset list, `Enter` loads a preset, `s` saves the current search and filters, `d`
+deletes a preset, `Esc` closes the list.
 
-## Settings & Help
+---
+
+## Tabs
 
 | Key | Action |
 |-----|--------|
-| `F2` / `,` | Open Settings (view mode, search defaults, context/nearby/top) |
-| `?` | Show full help overlay |
-| `q` / `Ctrl+C` | Quit viewer |
+| `o` | Open a recent log in this tab |
+| `T` | Open a recent log in a new tab (`t` does the same in the list opened with `o`) |
+| `S` | Connect to a server |
+| `b` | Open another file on the same server |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Ctrl+PgDn` / `Ctrl+PgUp` | Next or previous tab |
+| `1`–`9` | Go to tab N |
+| `Ctrl+W` | Close the tab; closing the last one quits |
+| `G` | Name of the tab group. Tabs with the same name have the same color |
+| `Y` | Restore the saved tabs |
 
-## Clipboard
+In lists, `G` goes to the end.
+
+---
+
+## View, Selection, Export
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+C` | Copy selection (if text selected) |
-| `Ctrl+Shift+C` | Copy full lines (entire visible lines) |
+| `m` | Next layout: log and results, results only, log only |
+| `s` | Split view on or off |
+| `r` | Results only on or off |
+| `w` | Word wrap on or off |
+| `f` | Follow on or off |
+| `v` | Start selecting lines; scroll to extend the selection |
+| `c` | Copy the selection |
+| `e` | Export to a file |
 
-## Context Menu (Right-Click)
+---
 
-Not available in terminal viewer. Use keybindings above.
+## Settings and Help
 
-## Mouse Support
+| Key | Action |
+|-----|--------|
+| `F2`, `,` | Settings: `Tab` moves, `Enter` saves, `Esc` cancels |
+| `M` | Mouse capture on or off |
+| `?`, `F1` | Help |
+| `q`, `Ctrl+C` | Quit |
 
-Mouse capture is on by default. Press `M` to turn it off or on; the choice is
-saved as `cli_mouse` in `settings.json`. When mouse capture is on, the terminal
-does not select text with a plain drag: hold `Shift` while you drag to copy
-text with the terminal.
+---
 
-### Main view
+## Mouse
+
+Mouse capture is on by default. The choice made with `M` is saved as `cli_mouse` in
+`settings.json`. While capture is on, hold `Shift` and drag to select text with the
+terminal. The terminal must report mouse events; most modern ones do.
 
 | Action | Result |
 |--------|--------|
-| Wheel | Scroll the pane under the pointer (3 rows per step) |
-| Click a log row | Focus the log pane |
-| Drag on log rows | Select lines; the pane scrolls when you drag past its top or bottom edge |
+| Wheel | Scroll the pane under the pointer |
+| Click a log row | Move the focus to the log |
+| Drag on log rows | Select lines |
 | Double-click a log row | Select that line |
-| Click a result | Move the match cursor and scroll the log to that line |
-| Double-click a result | Same as click, then focus the log pane |
-| Click or drag a scrollbar | Jump to that position |
-| Click a pane header | Focus that pane |
-| Left-click a tab | Switch to that tab |
-| Middle-click a tab | Close that tab |
+| Click a result | Scroll the log to that line |
+| Double-click a result | The same, and move the focus to the log |
+| Click or drag a scrollbar | Go to that position |
+| Click a tab | Switch to it |
+| Middle-click a tab | Close it |
+| Click in a list or form | Select the item or field |
+| Double-click in a list | Open the item |
 
-### Overlays (lists and forms)
+---
 
-| Action | Result |
-|--------|--------|
-| Wheel | Move the list cursor |
-| Click | Select the item or form field |
-| Double-click | Open the item (same as `Enter`) |
+## Tab Row and Status Line
 
-The terminal emulator must report mouse events (xterm-compatible mouse mode).
-Most modern terminals do.
+- The tab row appears when two or more tabs are open and the terminal is at least 60
+  columns wide and 18 rows high.
+- The status line shows only the key hints that fit the width.
 
-## Search Input Mode
+---
 
-When `/` opens search input:
+## Match Colors
 
-| Key | Action |
-|-----|--------|
-| `Tab` | Cycle: Primary → AND → Regex → Case → Invert → Search History |
-| `Shift+Tab` | Reverse cycle |
-| `Enter` | Execute search |
-| `Esc` | Close search input |
-| `↑` / `↓` | Navigate search history |
+| Match | Color |
+|---------|-------|
+| Main query | Gold |
+| AND field | Green |
+| Nearby | Cyan |
+| Exclude | Red, off by default |
 
-## Advanced Filters Form
+Turn each kind on or off in the settings (`F2`).
 
-When `A` opens form:
-
-| Key | Action |
-|-----|--------|
-| `Tab` / `Shift+Tab` | Navigate fields |
-| `Enter` | Apply / save current filter |
-| `Esc` | Close form |
-| `Space` | Toggle checkboxes (Levels, etc.) |
-| `←` / `→` | Change radio options (Nearby mode, Range mode) |
-
-## Presets Menu
-
-When `P` opens presets:
-
-| Key | Action |
-|-----|--------|
-| `↑` / `↓` | Navigate presets |
-| `Enter` | Load preset |
-| `s` | Save current search and filters as a preset |
-| `d` | Delete highlighted preset |
-| `Esc` | Close |
-
-## Settings Menu
-
-When `F2` / `,` opens settings:
-
-| Key | Action |
-|-----|--------|
-| `Tab` / `Shift+Tab` | Navigate sections |
-| `Enter` / `Space` | Toggle / edit value |
-| `Esc` | Close and save |
-
-## Tab Indicators
-
-The tab row appears when two or more tabs are open. It is hidden when the
-terminal is smaller than 60 columns or 18 rows. The tab row shows:
-- Tab name (truncated)
-- Group color indicator (if grouped)
-- Remote badge: `SSH` / `FTP` (for remote tabs)
-- Active tab highlighted
-
-## Status Bar
-
-Bottom bar shows:
-- File path / remote URL
-- Line count / match count
-- Follow state: `Tail: ACTIVE` / `Tail: PAUSED` / `Tail: —`
-- Search state: `Results Only` badge (press `r` to toggle)
-- Current time (optional)
-- `mouse off` when mouse capture is off
-- Key hints: only the hints that fit the terminal width are shown
-
-## Color Highlighting
-
-| Element | Color | Toggle |
-|---------|-------|--------|
-| Primary match | Gold/Yellow | Settings |
-| AND match | Green | Settings |
-| Nearby match | Cyan | Settings |
-| Exclude match | Red | Settings |
-| Line numbers | Dim | Settings |
-
-Colors configurable in Settings (shared with GUI via `settings.json`).
+---
 
 ## Related Information
 
 - [CLI Overview](cli-overview.md)
 - [CLI Commands](cli-commands.md)
 - [CLI Examples](cli-examples.md)
-- [GUI Keyboard Shortcuts](../user-guide/keyboard-shortcuts.md)
+- [Keyboard Shortcuts](../user-guide/keyboard-shortcuts.md)

@@ -33,7 +33,7 @@ Depends on `github.com/wailsapp/wails/v2`, `github.com/spf13/cobra`,
 | `pkg/ssh` | `Streamer`: streams a remote file over SSH to a local temp file, tails it, reconnects after a dropped connection, verifies host keys via OpenSSH `known_hosts`. |
 | `pkg/remote` | Shared transport contract: `Streamer`/`Lister` interfaces + unified `Config`. `pkg/ssh` and `pkg/ftp` implement these; the app and indexer depend only on `remote`. |
 | `pkg/ftp` | `Streamer`/`Lister` over FTP/FTPS (explicit/implicit); pins the server certificate in the `ftp_certs` trust store. |
-| `pkg/logging` | Centralized `slog` setup for both binaries (stderr + `gofle.log` beside the config dir). |
+| `pkg/logging` | Centralized `slog` setup for both binaries (stderr + `gofle.log` beside the config dir, 5 MB, one backup). |
 
 ## Entry points
 
@@ -42,7 +42,7 @@ Depends on `github.com/wailsapp/wails/v2`, `github.com/spf13/cobra`,
   SSH open/accept flow, settings & session persistence.
 - `app_search.go` — search orchestration: `runSearch`, `refreshSearch` (tail), `searchResult`.
 - `cmd/gofle/main.go` — `gofle` CLI entrypoint: wires the cobra command tree
-  (`version`, `ssh`, `ftp`, `list`, and the root `gofle [target]` viewer open),
+  (`version`, `ssh`, `ftp`, `recent`, `presets`, `session`, and the root `gofle [target]` viewer open),
   installs SIGINT-scoped cancellation, and maps failures onto exit codes
   (2 = usage error, 1 = runtime error).
 
@@ -53,8 +53,8 @@ app to open a log — local, or over `ssh://` / `ftp://` — in an interactive
 Bubbletea viewer. Build it with `go build ./cmd/gofle` (the module path
 `GoFLE` is not proxy-resolvable, so `go install` does not work). Commands:
 `gofle [target]`, `gofle version`, `gofle ssh [flags] <host>`,
-`gofle ftp [flags] <host>` (`--tls explicit|implicit` for FTPS), and
-`gofle list` / `gofle list open <n>` / `gofle list clear`. The viewer exposes
+`gofle ftp [flags] <host>` (explicit FTPS by default; `--tls implicit|none`), and
+`gofle recent`, `gofle presets`, `gofle session`. The viewer exposes
 scroll, `/` search, `n`/`p` match nav, `[`/`]` first/last, `r` results-only,
 `f` follow, `g` goto, `e` export, `?` help, and `q`/`Ctrl+C` quit.
 
@@ -70,6 +70,12 @@ scroll, `/` search, `n`/`p` match nav, `[`/`]` first/last, `r` results-only,
   key lives in the OS credential store (marker `secret.keyring`) or `secret.key` (0600).
   Stored passwords never go to the frontend: the App layer redacts them
   (`redactSummary`) and fills them in on connect (`fillStoredSecrets`).
+- A saved login is reused only for the same user, and an FTPS one never for plain FTP
+  (`config.IsTLSDowngrade`).
+- The GUI and the CLI share the config directory: `Save()` writes only settings that this
+  process changed; recent files and history are reloaded before each change.
+- User regexes run in Go only (`App.HighlightRegex` for the marks), never as a JS `RegExp`.
+- Build every `host:port` with `remote.HostPort` (IPv6 brackets).
 - The frontend owns the session snapshot (order/groups); Go never rebuilds it.
 - Concurrent access uses `sync.RWMutex` in `App`, `FileIndexer`, `SearchEngine`,
   `AppConfig`; the tail poller runs search without holding `tab.mu`.

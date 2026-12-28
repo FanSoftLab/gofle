@@ -29,8 +29,12 @@ CLI use the same files. Close both before you edit a file by hand.
 | `known_hosts` | Trusted SSH host keys, OpenSSH format | None |
 | `ftp_certs` | Trusted FTPS certificates, `host:port <sha256>` per line | None |
 | `secret.key` | Master key for stored credentials, when no OS credential store is available | Is the key (0600) |
-| `secret.keyring` | Marker: the master key is in the OS credential store. Do not delete while passwords are stored | None |
-| `gofle.log` | Application log | None |
+| `secret.keyring` | Marker: the master key is in the OS credential store. Do not delete while passwords are stored. If the store lost the key, delete it to start with a new one; stored passwords must then be entered again | None |
+| `gofle.log`, `gofle.log.1` | Application log, up to 5 MB, and its previous part | None |
+
+The desktop app and the CLI use the same files and can run at the same time. Each
+keeps the recent files, history and settings that the other one saved.
+`saved_session.json` is the exception: the last program to save it wins.
 
 If a JSON file is damaged, GoFLE uses the defaults and writes a warning to `gofle.log`.
 An old `saved_tabs.json` is converted to `saved_session.json` on start.

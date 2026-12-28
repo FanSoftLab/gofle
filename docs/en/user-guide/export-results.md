@@ -21,41 +21,36 @@ Export matched lines (search results) or the entire log file to disk for sharing
 
 **Method 1: Toolbar Button**
 1. Execute a search (matches visible in results pane)
-2. Click **Save Search Results** button (download icon) in results pane toolbar, OR
-3. Press `Ctrl+S`
+2. Click **Save Search Results** button (download icon) in results pane toolbar
+3. Or press `Ctrl+S`
 
 **Method 2: Context Menu**
 1. Right-click in results pane
 2. Select **Save Search Results**
 
-**Method 3: Keyboard Shortcut**
-- Press `Ctrl+S` with results pane focused
-
-**Result**: File save dialog opens. Default name: `search-results-<timestamp>.log`
+**Result**: File save dialog opens. Default name: `search_results_<file name>.log`
 
 ### Export Full Log
 
-**Method 1: Tab Context Menu**
-1. Right-click the tab (or in log pane)
-2. Select **Save Log As...**
+**Method 1: Keyboard Shortcut**
+- Press `Ctrl+Shift+S`
 
 **Method 2: Context Menu in Log Pane**
 1. Right-click in upper (log) pane
 2. Select **Save Log As...**
 
-**Result**: File save dialog opens. Default name: `<original-filename>-export.log`
+**Result**: File save dialog opens. Default name: the name of the log file
 
 ### Export Format
 
 **Search Results Export**:
-- Each line: `<line-number>: <log-line>`
-- Only matched lines (respecting all active filters)
-- UTF-8 encoding
+- Each line: `<line number>] <log line>`
+- Only the lines in the results pane, with all filters applied
+- Bytes of the log are not changed
 
 **Full Log Export**:
 - Complete file content as read by GoFLE
 - All lines, no filtering
-- UTF-8 encoding
 
 ### Remote Files
 
@@ -66,7 +61,7 @@ Export matched lines (search results) or the entire log file to disk for sharing
 ## Expected Result
 
 - File written to chosen location
-- Success toast notification: "Search results successfully saved to: <path>" or "Full log successfully saved to: <path>"
+- Success toast notification: "Search results saved to: <path>" or "Full log saved to: <path>"
 - File readable in any text editor
 
 ## Verification
@@ -74,7 +69,7 @@ Export matched lines (search results) or the entire log file to disk for sharing
 1. Open a log file
 2. Search for `ERROR` — confirm matches in results
 3. Export results (`Ctrl+S`) to `~/test-results.log`
-4. Open `~/test-results.log` — confirm format: `123: ERROR something`
+4. Open `~/test-results.log` — confirm format: `123] ERROR something`
 5. Export full log via context menu to `~/test-full.log`
 6. Compare line count with status bar
 
@@ -93,5 +88,4 @@ Export matched lines (search results) or the entire log file to disk for sharing
 
 - [Search Basics](search-basics.md)
 - [Advanced Search](search-advanced.md)
-- [Context Menu](../configuration/settings-ui.md#context-menu)
 - [Keyboard Shortcuts](keyboard-shortcuts.md)

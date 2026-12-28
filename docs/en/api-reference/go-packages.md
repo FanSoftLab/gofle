@@ -155,6 +155,9 @@ func (c *AppConfig) SaveDebounced()
 func (c *AppConfig) FlushSave() error
 ```
 
+`Save` writes `settings.json` only, and keeps settings that another process changed.
+The methods for recent files, session and history write their own files.
+
 | Area | Methods |
 |------|---------|
 | Recent files | `GetRecentFiles`, `AddRecentFile`, `RemoveRecentFile`, `ClearRecentFiles` |
@@ -219,6 +222,10 @@ type Config struct {
     Progress       func(stage string, done, total int64)
     StallTimeout   time.Duration
 }
+
+func HostPort(host string, port int) string // "[::1]:22"
+func URLHost(host string, port int) string  // the same; port 0 is left out
+func BareHost(host string) string           // without IPv6 brackets
 ```
 
 ---
@@ -244,6 +251,7 @@ func WriteKnownHost(path, line string) error
 - Follow: a `tail -c +N -f` session. After a dropped connection it reconnects with a growing delay.
 - Keepalive every 30 s. The remote size is checked every 30 s to detect a rotation.
 - `Lister` runs GNU `find -printf`, so BusyBox, BSD and macOS servers cannot be browsed.
+  A listing stops after 60 s or 64 MB.
 - An unknown host key gives `HostKeyUnknownError`: pass its `Line` to `WriteKnownHost`
   after the user agrees. A changed key gives `HostKeyMismatchError`.
 
@@ -266,6 +274,8 @@ func WriteCertTrust(path, line string) error
   same fallback as SSH.
 - Follow: checks the size every 30 s and downloads the new bytes with `REST` and `RETR`.
   After an error it reconnects.
+- Greeting, TLS handshake and login together take at most 30 s; cancelling `ctx` stops
+  them. A listing stops after 60 s.
 - An unknown certificate gives `CertUnknownError`: pass its `Line` to `WriteCertTrust`
   after the user agrees. A changed certificate gives `CertMismatchError`.
 
@@ -277,7 +287,7 @@ func WriteCertTrust(path, line string) error
 func Setup(dir string) func()
 ```
 
-Sets the default `slog` logger: text, level INFO, to stderr and `gofle.log` in `dir`.
+Sets the default `slog` logger: text, level INFO, to stderr and `gofle.log` in `dir`. At 5 MB the file becomes `gofle.log.1`.
 With an empty `dir` it writes only to stderr. The returned function closes the file.
 
 ---

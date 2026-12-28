@@ -56,14 +56,14 @@ name is taken by a different preset, "(2)" is added to the name.
 
 ```bash
 # List presets
-gofle presets list
+gofle_cli presets list
 
 # Export presets
-gofle presets export > my-presets.json
-gofle presets export my-presets.json
+gofle_cli presets export > my-presets.json
+gofle_cli presets export my-presets.json
 
 # Import presets
-gofle presets import my-presets.json
+gofle_cli presets import my-presets.json
 ```
 
 **Preset JSON format**:
@@ -71,15 +71,13 @@ gofle presets import my-presets.json
 [
   {
     "name": "Production Errors",
-    "filter": {
-      "levels": ["ERROR"],
-      "exclude_patterns": ["healthcheck"],
-      "nearby_query": "UserService",
-      "nearby_mode": "before",
-      "nearby_window": 15,
-      "time_from": "2026-10-01 00:00:00",
-      "time_to": "2026-10-07 23:59:59"
-    }
+    "levels": ["ERROR"],
+    "exclude_patterns": ["healthcheck"],
+    "nearby_query": "UserService",
+    "nearby_mode": "before",
+    "nearby_window": 15,
+    "time_from": "2026-10-01 00:00:00",
+    "time_to": "2026-10-07 23:59:59"
   }
 ]
 ```
@@ -110,6 +108,6 @@ gofle presets import my-presets.json
 ## Related Information
 
 - [Advanced Search](search-advanced.md)
-- [Search Settings](../../configuration/settings-ui.md#search-settings)
-- [CLI Presets Command](../../cli-reference/cli-commands.md#presets)
-- [Config Files](../../configuration/config-files.md#search_presetsjson)
+- [Search Settings](../configuration/settings-ui.md#search)
+- [CLI Presets Command](../cli-reference/cli-commands.md#gofle_cli-presets)
+- [Config Files](../configuration/config-files.md#search_presetsjson)

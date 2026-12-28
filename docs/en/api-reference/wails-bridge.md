@@ -115,6 +115,15 @@ A new search in the same tab cancels the previous one. New lines of a followed l
 through the same query and filters. A regular expression may have at most 256
 characters.
 
+### `HighlightRegex`
+
+```go
+HighlightRegex(pattern string, lines []string) ([][]int, error)
+```
+
+Returns the matches in each line as a flat list of start and end positions in
+UTF-16 units, for marking them in the log. Case is ignored.
+
 ### `ValidateRegex`
 
 ```go

@@ -24,7 +24,7 @@ Organize multiple open log files using tabs and tab groups for visual separation
 | **Switch tab** | Click tab, `Ctrl+Tab` (next), `Ctrl+Shift+Tab` (prev), `Alt+1`–`Alt+9` (tab or group 1–9) |
 | **Close tab** | Middle-click tab, `Ctrl+W`, right-click → Close Tab |
 | **Reorder tabs** | Drag tab horizontally |
-| **Reopen closed tab** | `Ctrl+Shift+T` (if implemented) or right-click tab bar → Reopen Closed |
+| **Reopen closed tab** | `Ctrl+Shift+T`, for local files |
 
 ### Tab Context Menu
 
@@ -33,14 +33,14 @@ Right-click a tab to access:
 - **Tab Settings** — rename, assign group
 - **Close Tab** — close this tab
 - **Close Other Tabs** — keep only this tab
-- **Close Tabs to Right** — close all tabs right of this one
+- **Close Tabs to the Right** — close all tabs right of this one
 - **Move Tab Left/Right** — reorder
 - **New Tab** — open file dialog
 - **Move to Group** — assign to existing group
 - **New Group...** — create new group and assign
 - **Remove from Group** — ungroup this tab
 - **Rename Tab** — custom tab name
-- **Browse Server** (remote only) — open another file on same server
+- **Other file on this server** (remote only) — open another file on the same server
 
 ### Tab Groups
 
@@ -71,7 +71,7 @@ Enable in **Settings → Session → Remember open tabs**:
 
 - On exit: open tabs (local + remote) saved to `saved_session.json`
 - On next launch: all tabs restored automatically
-- Remote tabs reconnect (SSH/FTP) — may prompt for password if not saved
+- Remote tabs reconnect (SSH/FTP) — if the password was not saved, open the log again
 
 ### Keyboard Shortcuts
 
@@ -82,13 +82,13 @@ Enable in **Settings → Session → Remember open tabs**:
 | `Ctrl+Tab` | Next tab |
 | `Ctrl+Shift+Tab` | Previous tab |
 | `Alt+1`–`Alt+9` | Jump to tab or group 1–9 |
-| `Ctrl+Shift+T` | Reopen last closed tab (if available) |
+| `Ctrl+Shift+T` | Reopen the last closed local file |
 
 ## Expected Result
 
 - Multiple files open in separate tabs
 - Tabs grouped visually by color/label
-- Tab state (scroll, search, follow) preserved per tab
+- Each open tab keeps its scroll position, search and follow state
 - Session restore works across restarts
 
 ## Verification
@@ -105,14 +105,13 @@ Enable in **Settings → Session → Remember open tabs**:
 
 | Symptom | Cause | Resolution |
 |---------|-------|------------|
-| Tab closes immediately | Remote tab, confirm close enabled | Disable "Confirm closing SSH/FTP tabs" in Settings |
+| A question appears when a remote tab closes | "Confirm closing SSH/FTP tabs" is on | Turn it off in Settings → Session |
 | Session not restored | Setting disabled | Enable "Remember open tabs" in Settings → Session |
-| Remote tab fails to restore | Password not saved | Re-enter password on reconnect; or save in Recent |
-| Group color not visible | Theme issue | Check theme supports group colors (all built-in do) |
+| Remote tab fails to restore | Password not saved | Open the log again and enter the password |
 
 ## Related Information
 
 - [Session Restore](session-restore.md)
 - [Recent Files](../configuration/config-files.md#recentjson)
-- [Session Settings](../../configuration/settings-ui.md#session-settings)
+- [Session Settings](../configuration/settings-ui.md#session)
 - [Keyboard Shortcuts](keyboard-shortcuts.md)

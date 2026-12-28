@@ -34,7 +34,7 @@ macOS needs only `xcode-select --install`. Windows needs the
 
 ```bash
 git clone https://github.com/FanSoftLab/gofle.git
-cd GoFLE
+cd gofle
 
 # 1. Build the frontend bundle (embedded by Go via //go:embed)
 cd frontend && npm install && npm run build && cd ..
@@ -59,16 +59,16 @@ wails dev                       # Go app wired to the dev server in another
 go build ./cmd/gofle           # build the terminal companion (produces ./gofle)
 go test ./...                   # backend unit tests (indexer, search, config, ssh, remote, ftp, and the cmd/gofle CLI)
 go vet ./...                    # static analysis
-golangci-lint run               # lint — also enforced in CI
+golangci-lint run               # lint, golangci-lint 2.x (.golangci.yml)
 ```
 
 The `gofle` CLI has no frontend dependency, so you can iterate on it without a
 built `frontend/dist`: build it with `go build ./cmd/gofle` and run the resulting
 binary for manual viewer testing (e.g. `./gofle /var/log/syslog` or
-`./gofle list`).
+`./gofle recent`).
 
-The same commands run in CI (`.github/workflows/ci.yml`). CI also runs
-`govulncheck ./...` in a separate job.
+The repository has no CI configuration: run these commands before every push. For a new
+dependency, also run `govulncheck ./...`.
 
 > A frontend build is required before any `go build`/`go test` because `main.go`
 > embeds `frontend/dist` via `//go:embed`.
@@ -78,7 +78,7 @@ The same commands run in CI (`.github/workflows/ci.yml`). CI also runs
 | Path | Responsibility |
 | --- | --- |
 | `main.go` / `app.go` | Wails entrypoint and the `App` bound to the frontend |
-| `cmd/gofle` | Terminal companion: cobra CLI (`ssh`/`ftp`/`list`/`version`) + Bubbletea viewer, reusing the backend |
+| `cmd/gofle` | Terminal companion: cobra CLI (`ssh`/`ftp`/`recent`/`presets`/`session`/`version`) + Bubbletea viewer, reusing the backend |
 | `pkg/config` | Settings, recent files, SSH secret encryption, session persistence |
 | `pkg/indexer` | Byte-offset file index, random line access, live tail |
 | `pkg/search` | Parallel regex/substring search engine |
@@ -101,7 +101,7 @@ The same commands run in CI (`.github/workflows/ci.yml`). CI also runs
 1. Fork and branch from `main`.
 2. Make focused commits with clear messages.
 3. Ensure `go test ./...`, `go vet ./...`, and `golangci-lint run` pass.
-4. Open a PR; CI must be green.
+4. Open a PR and say how you tested the change.
 
 ## Releasing
 
@@ -110,5 +110,4 @@ GitHub Releases. See `build.sh -h` for flags.
 
 Build output locations:
 - `wails build` → binary at `build/bin/gofle`.
-- `./build.sh` (single target) → binary at `./gofle` in the repo root.
-- `./build.sh` (multi-target) → artifacts under `./dist/`.
+- `./build.sh` → `gofle`, `gofle_cli` and `checksums.txt` under `./dist/`.

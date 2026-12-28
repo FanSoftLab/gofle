@@ -2,7 +2,7 @@
 
 > **Content type**: Task — connect to a remote server via FTP/FTPS and open a log file.
 > **Audience**: SREs, DevOps engineers, developers
-> **Prerequisites**: [First Run](first-run.md) — GoFLE running; FTP/FTPS access to target host
+> **Prerequisites**: [First Run](../getting-started/first-run.md) — GoFLE running; FTP/FTPS access to target host
 > **Verified**: 2026-10-29 — tested with vsftpd, ProFTPD, FileZilla Server
 
 ## Purpose
@@ -28,10 +28,10 @@ Stream a remote log file over FTP or FTPS (explicit/implicit) into GoFLE. The fi
 | Field | Description | Required |
 |-------|-------------|----------|
 | **Host** | IP address or domain name | Yes |
-| **Port** | FTP port (default: 21 for FTP/Explicit, 990 for Implicit) | Yes |
+| **Port** | FTP port (default: 21). Enter 990 for Implicit | Yes |
 | **Username** | FTP user account | Yes |
 | **Password** | User password | Yes |
-| **TLS Mode** | `None` (plain FTP), `Explicit` (FTPS), `Implicit` (FTPS) | Yes |
+| **TLS Mode** | `None` (plain FTP), `Explicit` (FTPS), `Implicit` (FTPS). A saved login without a mode opens as `Explicit` | Yes |
 | **Remote File Path** | Absolute path to log file on server | Yes |
 
 ### 3. TLS Mode Details
@@ -52,40 +52,43 @@ Stream a remote log file over FTP or FTPS (explicit/implicit) into GoFLE. The fi
 
 Click **Connect**.
 
-- First connection to unknown FTPS server: **Certificate Trust** dialog appears.
+- First connection to unknown FTPS server: **Unknown FTP server certificate** dialog appears.
   - Verify the SHA256 fingerprint matches your server.
   - Click **Trust Host** to save to `ftp_certs` and proceed.
 - Connection establishes. Progress shows: "Connecting..." → "Downloading log..." → "Indexing..."
-- File opens in a new tab with FTP badge.
+- File opens in a new tab.
 
 ### 6. Use Like Local File
 
 - Search, follow, export work identically
-- Follow polls remote every 30 seconds for new lines (configurable)
-- Tab shows FTP badge in Recent list
+- Follow polls remote every 30 seconds for new lines; this interval cannot be changed
+- The log is listed on the FTP tab of the Recent list
 
 ## Command Line Alternative
 
 ```bash
-# Interactive viewer (plain FTP)
-./GoFLE ftp://user@host:21/path/to/log.txt
-
-# Explicit FTPS
-./GoFLE ftp://user@host:21/path/to/log.txt --tls explicit
+# Explicit FTPS (default)
+gofle_cli ftp user@host --remote /path/to/log.txt
 
 # Implicit FTPS
-./GoFLE ftp://user@host:990/path/to/log.txt --tls implicit
+gofle_cli ftp user@host --port 990 --remote /path/to/log.txt --tls implicit
+
+# Plain FTP, no encryption
+gofle_cli ftp user@host --remote /path/to/log.txt --tls none
 
 # Dump to stdout
-./GoFLE ftp://user@host:21/path/to/log.txt --dump
+gofle_cli ftp user@host --remote /path/to/log.txt --dump
 ```
+
+`gofle_cli ftp://user@host/path/to/log.txt` opens a log again with the saved login of
+that user.
 
 ## Expected Result
 
-- New tab with FTP badge opens
+- New tab opens
 - Remote file content appears in upper pane
 - Status bar shows remote path (e.g., `ftp://user@host/path/to/log.txt`)
-- Follow mode active: "Tail: ACTIVE" (polls every 30s)
+- Follow mode active: "Follow: ACTIVE" (polls every 30s)
 - Search works on remote content
 
 ## Verification
@@ -115,18 +118,21 @@ Click **Connect**.
 | "Remote file not found" | Wrong path | Use **Browse...** to navigate and select |
 | "550 Permission denied" | FTP user lacks read access | Check server permissions for FTP user |
 | Slow initial load | Large file, slow network | Wait for indexing; follow works after initial sync |
-| Follow not updating | Poll interval too long / server not appending | Reduce `streamProbeInterval` in settings (default 30s) |
+| Follow not updating | Server not appending, or the last check was under 30 s ago | Wait 30 seconds; check that the file grows on the server |
+| No password filled in for a saved server | It was saved for FTPS and the form is set to `None` | Select the FTPS mode, or enter the password again |
+| Connecting stops after about 30 s | The server accepts the connection but does not answer | Check the port and the TLS mode |
 
 ## Security Notes
 
 - Passwords encrypted at rest with AES-256-GCM in `recent.json`; the key is in the OS credential store when available
 - FTPS encrypts control channel; data channel encrypted after `AUTH TLS` (Explicit) or from start (Implicit)
 - Plain FTP sends credentials in cleartext — avoid on untrusted networks
+- A password saved for FTPS is not used for plain FTP
 - Temp file: `os.CreateTemp("", "GoFLE-ftp-*.log")` — auto-deleted on tab close
 
 ## Related Information
 
 - [Open Remote (SSH)](open-remote-ssh.md)
-- [FTP Settings](../../configuration/settings-ui.md#remote-settings)
+- [FTP Settings](../configuration/settings-ui.md#remote)
 - [Troubleshooting FTP](../troubleshooting/ftp-connection.md)
-- [CLI FTP Command](../../cli-reference/cli-commands.md#ftp)
+- [CLI FTP Command](../cli-reference/cli-commands.md#gofle_cli-ftp-flags-host)
