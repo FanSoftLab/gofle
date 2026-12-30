@@ -79,8 +79,17 @@ type LevelCount struct {
 // levelTotals is a running count of level markers.
 type levelTotals struct{ errs, warns int64 }
 
-// add counts the marker of one line, given its first bytes.
-func (t *levelTotals) add(line []byte) {
+// lineLevel is the level marker of one line.
+type lineLevel uint8
+
+const (
+	levelNone lineLevel = iota
+	levelError
+	levelWarn
+)
+
+// levelOf finds the marker of a line, given its first bytes.
+func levelOf(line []byte) lineLevel {
 	if len(line) > levelScanWindow {
 		line = line[:levelScanWindow]
 	}
@@ -89,9 +98,22 @@ func (t *levelTotals) add(line []byte) {
 	case bytes.Contains(line, levelTokenError),
 		bytes.Contains(line, levelTokenFatal),
 		bytes.Contains(line, levelTokenPanic):
-		t.errs++
+		return levelError
 	case bytes.Contains(line, levelTokenWarn):
+		return levelWarn
+	}
+
+	return levelNone
+}
+
+// add counts the marker of one line.
+func (t *levelTotals) add(l lineLevel) {
+	switch l {
+	case levelError:
+		t.errs++
+	case levelWarn:
 		t.warns++
+	case levelNone:
 	}
 }
 
@@ -361,20 +383,18 @@ func (fi *FileIndexer) buildInitialIndex() error {
 // passed explicitly so callers can build from a freshly-truncated size without
 // first stashing it on fi.fileSize.
 func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
-	startOffset := int64(0)
-	if fi.offsets.len() > 0 {
-		startOffset = fi.offsets.last()
-	}
-
-	if _, err := fi.file.Seek(startOffset, io.SeekStart); err != nil {
-		return fmt.Errorf("failed to seek %s: %w", fi.filePath, err)
-	}
-
 	if fi.offsets.len() == 0 {
 		fi.offsets.append(0)
 		// Initialize levelCounts with a zero entry at line 0
 		fi.levelCounts = []LevelCount{{LineIndex: 0, Errors: 0, Warns: 0}}
 		fi.levelRun = levelTotals{}
+	}
+
+	fi.levelCounts = appendOffsetsParallel(fi.file, &fi.offsets, fi.levelCounts, &fi.levelRun, limit)
+
+	startOffset := fi.offsets.last()
+	if _, err := fi.file.Seek(startOffset, io.SeekStart); err != nil {
+		return fmt.Errorf("failed to seek %s: %w", fi.filePath, err)
 	}
 
 	levelCounts, err := appendLineOffsetsWithLevels(fi.file, &fi.offsets, fi.levelCounts, &fi.levelRun, startOffset, limit, fi.filePath)
@@ -413,7 +433,7 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts 
 	// finishLine records a line that ends at end; head is its first fragment.
 	finishLine := func(end int64, head []byte) {
 		offsets.append(end)
-		run.add(head)
+		run.add(levelOf(head))
 
 		if n := int64(offsets.len() - 1); n%levelCountInterval == 0 {
 			levelCounts = append(levelCounts, LevelCount{LineIndex: n, Errors: run.errs, Warns: run.warns})
@@ -610,7 +630,10 @@ func (fi *FileIndexer) rebuildIndex(file *os.File, newSize int64) (int, error) {
 
 	var run levelTotals
 
-	levelCounts, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, 0, newSize), &offsets, levelCounts, &run, 0, newSize, fi.filePath)
+	levelCounts = appendOffsetsParallel(file, &offsets, levelCounts, &run, newSize)
+	start := offsets.last()
+
+	levelCounts, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, start, newSize-start), &offsets, levelCounts, &run, start, newSize, fi.filePath)
 	if err != nil {
 		// rebuildPending stays set: the table is empty and fileSize already
 		// matches the file, so only the flag can bring the next poll back here.
