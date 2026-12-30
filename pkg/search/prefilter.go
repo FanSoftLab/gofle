@@ -203,15 +203,13 @@ func isASCIIBytes(b []byte) bool {
 	return true
 }
 
-// regexMatcher returns re.Match behind the literal prefilter when the
-// pattern has one.
+// regexMatcher returns a function equal to re.Match but faster: the literal
+// prefilter rejects lines first, then the DFA (dfa.go) decides, and the regex
+// itself runs only on lines the DFA gives up on.
 func regexMatcher(re *regexp.Regexp, pattern string) func([]byte) bool {
 	p := newLiteralPrefilter(pattern)
-	if p == nil {
-		return re.Match
-	}
 
-	if p.exact {
+	if p != nil && p.exact {
 		// A literal hit is the match. A line with non-ASCII bytes may still
 		// match through a non-ASCII fold (KELVIN SIGN for k): ask the regex.
 		return func(line []byte) bool {
@@ -222,8 +220,22 @@ func regexMatcher(re *regexp.Regexp, pattern string) func([]byte) bool {
 		}
 	}
 
+	match := re.Match
+	if d := newLazyDFA(pattern); d != nil {
+		match = func(line []byte) bool {
+			if matched, ok := d.match(line); ok {
+				return matched
+			}
+			return re.Match(line)
+		}
+	}
+
+	if p == nil {
+		return match
+	}
+
 	return func(line []byte) bool {
-		return p.mayMatch(line) && re.Match(line)
+		return p.mayMatch(line) && match(line)
 	}
 }
 

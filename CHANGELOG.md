@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Regex search is much faster when most lines contain the fixed part of the
+  pattern**, for example `latency=[89]\d{2}ms`, or when it has none. The matches
+  are the same as before.
+- **Large files open faster.** Several CPU cores now index the file.
+- **Less memory after a search with millions of matches.** GoFLE returns the
+  memory of the old result to the system.
+
 ## [2.2.2] - 2026-12-28
 
 ### Added

@@ -234,9 +234,12 @@ func (a *App) CloseTab(tabID string) (bool, error) {
 		closeRemoteStreamerAsync(s)
 	}
 
+	matches := len(tab.MatchedLines)
+
 	tab.mu.Unlock()
 
 	delete(a.tabs, tabID)
+	search.ReleaseMemory(matches)
 
 	if a.activeTab == tabID {
 		a.activeTab = ""

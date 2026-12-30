@@ -174,7 +174,9 @@ func (m *model) applySearchDone(msg searchDoneMsg) {
 		m.status = "search failed: " + msg.err.Error()
 		return
 	}
+	replaced := len(m.primaryMatches)
 	m.primaryMatches = msg.primaryMatches
 	m.primaryKey = msg.primaryKey
 	m.applyMatchResult(msg.matches)
+	search.ReleaseMemory(max(replaced, len(msg.primaryMatches)))
 }

@@ -327,6 +327,7 @@ func (a *App) runSearch(tab *TabState, opts search.SearchOptions) (int64, error)
 	tab.searchGen++
 	gen := tab.searchGen
 	active := searchActive(opts)
+	replaced := len(tab.result.rows)
 
 	if !active {
 		tab.setResult(searchResult{})
@@ -342,6 +343,8 @@ func (a *App) runSearch(tab *TabState, opts search.SearchOptions) (int64, error)
 
 	if !active {
 		emit(0, true)
+		search.ReleaseMemory(replaced)
+
 		return 0, nil
 	}
 
@@ -384,6 +387,7 @@ func (a *App) runSearch(tab *TabState, opts search.SearchOptions) (int64, error)
 
 	count := int64(len(r.rows))
 	emit(count, true)
+	search.ReleaseMemory(max(replaced, len(r.rows)))
 
 	return count, nil
 }

@@ -132,7 +132,7 @@ Primary query ──► parallel index scan ──► Secondary AND (same line)
 
 | Mode | What it does | Performance notes |
 | --- | --- | --- |
-| **Substring / Regex** | Match each line | Parallel workers; a regex without metacharacters runs as substring; lines without a required literal skip the regex engine |
+| **Substring / Regex** | Match each line | Parallel workers; a regex without metacharacters runs as substring; lines without a required literal are skipped; the rest go through a DFA built from the pattern |
 | **Case / Invert** | Sensitivity and non-match mode | Applied in the engine, no second pass |
 | **Secondary AND** | Line must also match a second pattern | Refines primary hits when only AND or the filters change |
 | **Nearby** | Another pattern within N lines | One post-pass; overlapping windows read once; window ≤ 200 |

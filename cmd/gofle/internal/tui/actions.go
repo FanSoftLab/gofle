@@ -1177,6 +1177,7 @@ func (m *model) clearSearch() {
 	m.secondaryQuery = ""
 	m.searchInput.SetValue("")
 	m.secondaryInput.SetValue("")
+	search.ReleaseMemory(max(len(m.matches), len(m.primaryMatches)))
 	m.matches = nil
 	m.primaryMatches = nil
 	m.primaryKey = ""

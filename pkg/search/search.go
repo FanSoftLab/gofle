@@ -22,10 +22,10 @@ import (
 	"unicode/utf8"
 )
 
-// reCacheEntry pairs a compiled regex with the time it was cached, so entries
+// reCacheEntry pairs a compiled matcher with the time it was cached, so entries
 // can be expired by TTL (M1) in addition to the count-based LRU eviction.
 type reCacheEntry struct {
-	re       *regexp.Regexp
+	match    func([]byte) bool // regexMatcher, with the DFA states it has built
 	cachedAt time.Time
 }
 
@@ -214,12 +214,12 @@ func regexPattern(query string, caseSensitive bool) string {
 	return "(?i)" + query
 }
 
-// compileCached returns the compiled regex for an already-prepared pattern
+// compileCached returns the regex matcher for an already-prepared pattern
 // (see regexPattern), compiling and caching it on a miss. The cache lock is
 // taken only inside the get/put helpers, never across compilation or scanning.
-func (se *SearchEngine) compileCached(pattern string) (*regexp.Regexp, error) {
-	if re := se.getCachedRegex(pattern); re != nil {
-		return re, nil
+func (se *SearchEngine) compileCached(pattern string) (func([]byte) bool, error) {
+	if match := se.getCachedRegex(pattern); match != nil {
+		return match, nil
 	}
 
 	re, err := regexp.Compile(pattern)
@@ -227,15 +227,16 @@ func (se *SearchEngine) compileCached(pattern string) (*regexp.Regexp, error) {
 		return nil, err
 	}
 
-	se.putCachedRegex(pattern, re)
+	match := regexMatcher(re, pattern)
+	se.putCachedRegex(pattern, match)
 
-	return re, nil
+	return match, nil
 }
 
-// getCachedRegex returns the cached compiled regex for pattern, or nil when
+// getCachedRegex returns the cached matcher for pattern, or nil when
 // absent or expired past reCacheTTL. The lock is held only for this map
 // access, never across scanning or compilation (F2).
-func (se *SearchEngine) getCachedRegex(pattern string) *regexp.Regexp {
+func (se *SearchEngine) getCachedRegex(pattern string) func([]byte) bool {
 	now := time.Now()
 
 	se.mu.Lock()
@@ -252,14 +253,14 @@ func (se *SearchEngine) getCachedRegex(pattern string) *regexp.Regexp {
 		return nil
 	}
 
-	return entry.re
+	return entry.match
 }
 
-// putCachedRegex inserts a freshly compiled regex into the cache. It
+// putCachedRegex inserts a new matcher into the cache. It
 // lazy-initializes a zero-value engine's map (nil map write would panic) and
 // evicts the first (least-recently-inserted) entry when at capacity. Like
 // getCachedRegex, the critical section is just the map mutation.
-func (se *SearchEngine) putCachedRegex(pattern string, re *regexp.Regexp) {
+func (se *SearchEngine) putCachedRegex(pattern string, match func([]byte) bool) {
 	se.mu.Lock()
 	defer se.mu.Unlock()
 
@@ -274,12 +275,14 @@ func (se *SearchEngine) putCachedRegex(pattern string, re *regexp.Regexp) {
 		}
 	}
 
-	se.reCache[pattern] = reCacheEntry{re: re, cachedAt: time.Now()}
+	se.reCache[pattern] = reCacheEntry{match: match, cachedAt: time.Now()}
 }
 
 type chunkResult struct {
-	seq     int
-	matches []int64
+	seq int
+	// matches are offsets from the first line of the chunk: 2 bytes instead of 8
+	// for each match while the full result is put together.
+	matches []uint16
 	err     error
 }
 
@@ -344,7 +347,7 @@ func (se *SearchEngine) matchRangeWithLevels(ctx context.Context, opts SearchOpt
 			return nil, 0, 0, fmt.Errorf("invalid regular expression: %w", err)
 		}
 
-		reMatch = regexMatcher(compiled, pattern)
+		reMatch = compiled
 	}
 
 	queryLower := strings.ToLower(opts.Query)
@@ -552,7 +555,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 			return nil, fmt.Errorf("invalid regular expression: %w", err)
 		}
 
-		reMatch = regexMatcher(compiled, pattern)
+		reMatch = compiled
 	}
 
 	queryLower := strings.ToLower(opts.Query)
@@ -583,7 +586,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 		queryFold = newFoldRuneMatcher([]rune(queryLower))
 	}
 
-	chunkSize := int64(3000)
+	chunkSize := int64(3000) // below 1<<16, see chunkResult.matches
 	numChunks := (end - start + chunkSize - 1) / chunkSize
 	// Spawning NumCPU goroutines only pays off for a large range. The 500ms
 	// tail poll re-searches a single new chunk, so a full worker pool would
@@ -616,6 +619,9 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 				}
 			}()
 
+			// Reused by every chunk of this worker; the result gets an exact copy.
+			localMatches := make([]uint16, 0, chunkSize)
+
 			for startIdx := range jobs {
 				qseq := int((startIdx - start) / chunkSize)
 
@@ -628,12 +634,6 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 
 				count := min(chunkSize, end-startIdx)
 
-				// Cap the per-chunk accumulator. Preallocating the full chunk
-				// size (up to 3000) wastes ~1.6 MB per 200k-line search in GC
-				// churn even though most chunks match few lines. A small cap
-				// keeps sparse matches realloc-free while dense chunks (e.g. an
-				// always-matching query) grow via amortised append.
-				localMatches := make([]int64, 0, min(int(count), 64))
 				// ScanLines reads the whole searched range in a single ReadAt and
 				// hands each line to fn as a []byte, so the match test runs
 				// allocation-free on the (common) non-matching lines — previously
@@ -671,7 +671,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 					}
 
 					if isMatch {
-						localMatches = append(localMatches, idx)
+						localMatches = append(localMatches, uint16(idx-startIdx)) //nolint:gosec // below chunkSize
 					}
 
 					return true
@@ -681,7 +681,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 					return
 				}
 
-				results <- chunkResult{seq: qseq, matches: localMatches}
+				results <- chunkResult{seq: qseq, matches: slices.Clone(localMatches)}
 			}
 		})
 	}
@@ -697,7 +697,7 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 	// startIdx order, so indexing each result by its chunk ordinal and
 	// concatenating yields a globally sorted, de-duplicated result with no map
 	// and no O(range) resort pass.
-	ordered := make([][]int64, numChunks)
+	ordered := make([][]uint16, numChunks)
 
 	var (
 		totalMatches int
@@ -735,7 +735,13 @@ func (se *SearchEngine) matchRange(ctx context.Context, opts SearchOptions, star
 		return nil, errors.Join(errs...)
 	}
 
-	matches := slices.Concat(ordered...)
+	matches := make([]int64, 0, totalMatches)
+	for seq, chunk := range ordered {
+		first := start + int64(seq)*chunkSize
+		for _, m := range chunk {
+			matches = append(matches, first+int64(m))
+		}
+	}
 
 	return matches, nil
 }
@@ -757,7 +763,7 @@ func (se *SearchEngine) buildSecondaryMatcher(opts SearchOptions) (func([]byte) 
 			return nil, fmt.Errorf("invalid secondary regular expression: %w", err)
 		}
 
-		return regexMatcher(compiled, pattern), nil
+		return compiled, nil
 	case opts.CaseSensitive:
 		q2 := []byte(opts.SecondaryQuery)
 		return func(c []byte) bool { return bytes.Contains(c, q2) }, nil
