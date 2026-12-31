@@ -62,8 +62,6 @@ thousands of new lines per second, clear the search or pause follow with `F`.
 
 ## File Opens Empty
 
-- The file has no line break yet. The last line appears once the program writes the line
-  break.
 - The file is binary or not in UTF-8. Such bytes appear as `�`. Check it with
   `file app.log` and convert the text if needed:
 

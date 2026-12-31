@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Less memory after a search with millions of matches.** GoFLE returns the
   memory of the old result to the system.
 
+### Fixed
+
+- **The last line is shown even if it does not end with a line break.** While a program
+  is still writing the line, its text, the search results and the error and warning
+  counts follow it.
+
 ## [2.2.2] - 2026-12-28
 
 ### Added

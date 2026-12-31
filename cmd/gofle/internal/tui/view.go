@@ -41,6 +41,7 @@ type bodyKey struct {
 	resTop      int
 	splitFocus  int
 	totalLines  int64
+	fileSize    int64 // the last line can grow
 	matchCount  int
 	firstMatch  int64
 	lastMatch   int64
@@ -85,6 +86,7 @@ func (m model) bodyKey() bodyKey {
 		resTop:      m.resTop,
 		splitFocus:  m.splitFocus,
 		totalLines:  m.idx.TotalLines(),
+		fileSize:    m.idx.FileSize(),
 		matchCount:  len(m.matches),
 		wordWrap:    m.wordWrap,
 		hOffset:     m.hOffset,

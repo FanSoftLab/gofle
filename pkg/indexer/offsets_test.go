@@ -41,6 +41,10 @@ func TestOffsetTableRoundTrip(t *testing.T) {
 				v += steps[k]()
 			}
 			tab.append(v)
+			if r.IntN(3) == 0 { // as an unfinished last line does
+				tab.pop()
+				tab.append(v)
+			}
 			want = append(want, v)
 			if tab.len() != len(want) || tab.last() != v {
 				t.Fatalf("trial %d: after append %d: len %d last %d", trial, i, tab.len(), tab.last())

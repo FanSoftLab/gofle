@@ -50,6 +50,9 @@ export class VirtualScroller {
   /** Incremented on every cache invalidation: a fetch started in an older
    *  epoch must not write its lines into the cache of a new document. */
   private cacheEpoch = 0;
+  /** Mounted rows whose text may have changed: the last line of a log can
+   *  still be written. They stay on screen until their new text is fetched. */
+  private staleRows = new Set<number>();
   private static readonly LINE_CACHE_MAX = 4000;
 
   private renderedNodes = new Map<number, HTMLElement>();
@@ -526,6 +529,7 @@ export class VirtualScroller {
       // The caller refreshes after a backend change (new search with the same
       // count, rotation): drop cached lines; mounted rows stay until replaced.
       this.invalidateLineCache();
+      this.staleRows.add(total - 1);
       this.updateLayout();
       this.recalculateVisible();
       this.applyPendingAnchor();
@@ -537,6 +541,7 @@ export class VirtualScroller {
     // Full clear+re-highlight on every 500 ms append was the main UI jank source.
     if (!keyChanged && total > prev && prev > 0) {
       this.invalidateLineCache();
+      this.staleRows.add(prev - 1);
       // Paused at the end: keep showing the same lines. Follow mode calls
       // scrollToBottom after this and pins the new end.
       this.anchorAtBottom = false;
@@ -1085,7 +1090,7 @@ export class VirtualScroller {
     let missingLast = -1;
     let visibleMissing = false;
     for (let i = startIdx; i <= endIdx; i++) {
-      if (!force && this.renderedNodes.has(i)) continue;
+      if (!force && this.renderedNodes.has(i) && !this.staleRows.has(i)) continue;
       if (this.lineCache.has(i)) continue;
       if (missingFirst < 0) missingFirst = i;
       missingLast = i;
@@ -1151,9 +1156,12 @@ export class VirtualScroller {
     const gen = ++this.generation;
 
     for (const [idx, node] of this.renderedNodes.entries()) {
-      if (force || idx < startIdx || idx > endIdx) {
+      if (force || idx < startIdx || idx > endIdx || (this.staleRows.has(idx) && this.lineCache.get(idx))) {
         this.recycleRowNode(idx, node);
       }
+    }
+    for (const idx of this.staleRows) {
+      if (!this.renderedNodes.has(idx)) this.staleRows.delete(idx);
     }
 
     let keptMin = Infinity;

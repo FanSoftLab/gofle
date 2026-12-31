@@ -53,7 +53,8 @@ func (fi *FileIndexer) SetTruncated(truncated bool)
 - Opens regular files only; otherwise returns `ErrNotRegularFile`.
 - `UpdateIndex` reads only the new bytes. If the file shrank, or its name now belongs to
   another non-empty file, it rebuilds the index and increases `Generation()`.
-- A last line without a line break is not counted until the line break arrives.
+- A last line without a line break counts as a line. `UpdateIndex` reads it again when the
+  file grows. `Extent().Complete` is the number of lines that can no longer change.
 - `ScanLines` is the fast way to read many lines. The slice given to `fn` is valid only
   during the call. If the index is rebuilt during the scan, it returns `ErrIndexRebuilt`.
 - `GetLine` past the end returns `ErrLineOutOfRange`.

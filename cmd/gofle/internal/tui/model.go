@@ -8,6 +8,7 @@ import (
 	"GoFLE/pkg/search"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -644,6 +645,7 @@ func (m model) resultsPaneWidth() int {
 type wrapStamp struct {
 	width      int // log pane width from buildLayout (split already applied)
 	totalLines int64
+	fileSize   int64 // the last line can grow
 	wordWrap   bool
 	gen        uint64
 	// The file: two sessions with the same width and line count must not
@@ -684,6 +686,7 @@ func (m model) wrapRows(ln int64) int {
 	st := wrapStamp{
 		width:      m.logPaneWidth(),
 		totalLines: m.idx.TotalLines(),
+		fileSize:   m.idx.FileSize(),
 		wordWrap:   m.wordWrap,
 		gen:        m.idx.Generation(),
 		idx:        m.idx,
@@ -744,7 +747,7 @@ func tick() tea.Cmd {
 // races, brief read errors) self-heal, and pinning the stale error forever made
 // a healthy file look broken.
 func (m model) followTick() (tea.Model, tea.Cmd) {
-	prevTotal := m.idx.TotalLines()
+	settled := m.idx.Extent().Complete
 
 	n, err := m.idx.UpdateIndex()
 	if err != nil {
@@ -762,7 +765,7 @@ func (m model) followTick() (tea.Model, tea.Cmd) {
 		}
 
 		if n > 0 && (len(m.query) > 0 || m.hasAdvancedFilters() || m.secondaryQuery != "") {
-			m.extendSearch(prevTotal)
+			m.extendSearch(settled)
 		}
 	}
 
@@ -801,11 +804,11 @@ func truncatedNote(idx *indexer.FileIndexer) string {
 	return fmt.Sprintf(" · WARNING: only the first %d GB were unpacked", indexer.MaxDecompressedSize>>30)
 }
 
-// extendSearch scans the lines appended since prevTotal and appends their
-// matches to the current result set. The cached primary matches are extended
+// extendSearch scans the lines from settled on, which are new or were unfinished
+// at the last poll, and appends their matches to the current result set. The cached primary matches are extended
 // too, so the set stays in sync for future filter refinement (H2); secondary
 // AND and advanced post-filters are then applied via pkg/search.
-func (m *model) extendSearch(prevTotal int64) {
+func (m *model) extendSearch(settled int64) {
 	opts := m.effectiveSearchOptions()
 	if opts.Query == "" && !m.hasAdvancedFilters() && opts.SecondaryQuery == "" {
 		return
@@ -819,13 +822,13 @@ func (m *model) extendSearch(prevTotal int64) {
 	primaryOpts := opts
 	primaryOpts.SecondaryQuery = ""
 
-	newPrimary, err := m.se.SearchRange(m.ctx, primaryOpts, prevTotal, m.idx.TotalLines())
+	newPrimary, err := m.se.SearchRange(m.ctx, primaryOpts, settled, m.idx.TotalLines())
 	if err != nil {
 		m.err = fmt.Errorf("failed to extend search over appended lines: %w", err)
 		return
 	}
 
-	m.primaryMatches = append(m.primaryMatches, newPrimary...)
+	m.primaryMatches = append(m.primaryMatches[:lowerBound(m.primaryMatches, settled)], newPrimary...)
 
 	newMatches := newPrimary
 	if opts.SecondaryQuery != "" {
@@ -848,5 +851,21 @@ func (m *model) extendSearch(prevTotal int64) {
 		newMatches = search.ExpandMatchesWithContext(newMatches, m.advCtxBefore, m.advCtxAfter, m.idx.TotalLines())
 	}
 
-	m.matches = append(m.matches, newMatches...)
+	if !m.hasContextExpand() {
+		m.matches = append(m.matches[:lowerBound(m.matches, settled)], newMatches...)
+	} else if len(newMatches) > 0 {
+		// The rows overlap, and the unfinished line may be a context row.
+		i := lowerBound(m.matches, newMatches[0])
+		tail := slices.Concat(m.matches[i:], newMatches)
+		slices.Sort(tail)
+		m.matches = append(m.matches[:i], slices.Compact(tail)...)
+	}
+
+	m.matchCursor = min(m.matchCursor, max(len(m.matches)-1, 0))
+}
+
+func lowerBound(sorted []int64, v int64) int {
+	i, _ := slices.BinarySearch(sorted, v)
+
+	return i
 }

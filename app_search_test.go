@@ -285,3 +285,72 @@ func TestTailFollowsRenamedLog(t *testing.T) {
 		t.Fatalf("after rotation: %q, want %q", got, "0 3")
 	}
 }
+
+func poll(app *App, id string) {
+	app.tabs[id].pollSkip = 0
+	app.pollFileUpdates()
+}
+
+// A last line without a newline is shown, searched and counted, and all of that
+// follows it while it is being written.
+func TestUnfinishedLastLine(t *testing.T) {
+	app, id, path := searchApp(t, "foo a\nERR")
+
+	levels := func(want int64) {
+		t.Helper()
+
+		st, err := app.GetLevelStats(id)
+		if err != nil || st["E"] != want {
+			t.Fatalf("E = %d, %v, want %d", st["E"], err, want)
+		}
+	}
+
+	levels(0)
+
+	if got := advSearch(t, app, id, "R$|foo", true, "", `{"context_before":1}`); got != "0 1" {
+		t.Fatalf("initial: %q", got)
+	}
+
+	// The line grows and does not match any more.
+	appendLog(t, path, "OR foe")
+	poll(app, id)
+	levels(1)
+
+	if got := filtered(t, app, id); got != "0" {
+		t.Fatalf("grown: %q", got)
+	}
+
+	appendLog(t, path, " foo")
+	poll(app, id)
+	levels(1)
+
+	if got := filtered(t, app, id); got != "0 1" {
+		t.Fatalf("matches again: %q", got)
+	}
+
+	// Its newline comes, together with another line.
+	appendLog(t, path, "\nplain\nfoo b")
+	poll(app, id)
+	levels(1)
+
+	if got := filtered(t, app, id); got != "0 1 ~2 3" {
+		t.Fatalf("next lines: %q", got)
+	}
+}
+
+// Context rows above a match must go with it when the unfinished line stops
+// matching.
+func TestUnfinishedLineTakesItsContext(t *testing.T) {
+	app, id, path := searchApp(t, "foo\na\nb\nc\nfo")
+
+	if got := advSearch(t, app, id, "fo$|foo", true, "", `{"context_before":2}`); got != "0 ~2 ~3 4" {
+		t.Fatalf("initial: %q", got)
+	}
+
+	appendLog(t, path, "x\n")
+	poll(app, id)
+
+	if got := filtered(t, app, id); got != "0" {
+		t.Fatalf("grown: %q", got)
+	}
+}

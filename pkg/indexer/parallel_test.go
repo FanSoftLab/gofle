@@ -18,7 +18,7 @@ func sequentialIndex(t *testing.T, data []byte) (offsetTable, []LevelCount, leve
 	offsets.append(0)
 
 	var run levelTotals
-	counts, err := appendLineOffsetsWithLevels(bytes.NewReader(data), &offsets, []LevelCount{{}}, &run, 0, int64(len(data)), "test")
+	counts, _, err := appendLineOffsetsWithLevels(bytes.NewReader(data), &offsets, []LevelCount{{}}, &run, 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestParallelIndexShortRead(t *testing.T) {
 	counts := appendOffsetsParallel(bytes.NewReader(data), &offsets, []LevelCount{{}}, &run, int64(len(data))+5*indexBlockSize)
 
 	at := offsets.last()
-	counts, err := appendLineOffsetsWithLevels(io.NewSectionReader(bytes.NewReader(data), at, int64(len(data))-at), &offsets, counts, &run, at, int64(len(data)), "test")
+	counts, _, err := appendLineOffsetsWithLevels(io.NewSectionReader(bytes.NewReader(data), at, int64(len(data))-at), &offsets, counts, &run, at, "test")
 	if err != nil {
 		t.Fatal(err)
 	}

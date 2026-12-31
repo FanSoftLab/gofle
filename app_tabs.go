@@ -648,7 +648,8 @@ func (a *App) GetLevelStats(tabID string) (map[string]int64, error) {
 	for range levelStatsMaxAttempts {
 		// Generation first, so that a rebuild in between is caught below.
 		gen := tab.Indexer.Generation()
-		total := tab.Indexer.TotalLines()
+		at := tab.Indexer.Extent()
+		total := at.Complete // a line that can still grow is not cached
 
 		counted := tab.levels
 		// A generation bump means the table was rebuilt, so every line the cache
@@ -690,6 +691,20 @@ func (a *App) GetLevelStats(tabID string) (map[string]int64, error) {
 		}
 
 		tab.levels = counted
+
+		if at.Lines > at.Complete {
+			errs, warns, _, err := countLevelMarkers(ctx, tab.Indexer, at.Complete, 1)
+			if errors.Is(err, indexer.ErrIndexRebuilt) {
+				continue
+			}
+
+			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				return nil, err
+			}
+
+			counted.errors += errs
+			counted.warns += warns
+		}
 
 		return map[string]int64{"E": counted.errors, "W": counted.warns}, nil
 	}

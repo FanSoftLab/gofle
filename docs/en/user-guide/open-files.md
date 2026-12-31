@@ -85,7 +85,6 @@ GoFLE warns that the end is missing.
 | "Permission denied" | No read access | Ask the owner for read access, or add your user to the group of the log |
 | File opens but empty | Binary file or encoding | GoFLE reads as UTF-8; binary files show replacement chars |
 | "not a regular file" | The path is a directory, device or pipe | Choose a log file |
-| Last line is missing | It has no line break yet | The line appears once the program writes the line break |
 | Tab opens then closes | File removed during index | Ensure file exists and is stable |
 | Drag-and-drop not working | Wayland/permissions | Use `Ctrl+O` instead |
 

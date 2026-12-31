@@ -116,6 +116,30 @@ func (t *offsetTable) append(v int64) {
 	}
 }
 
+// pop removes the last entry; the table must not be empty.
+func (t *offsetTable) pop() {
+	t.n--
+	if t.n&offBlockMask != 0 {
+		return
+	}
+
+	// It was the only entry of its block, the last one of its kind's store.
+	b := len(t.bases) - 1
+	m := t.meta[b]
+	from := int(m&offIndexMask) << offBlockShift
+
+	switch m >> offKindShift {
+	case offKindNarrow:
+		t.narrow = t.narrow[:from]
+	case offKindWide:
+		t.wide = t.wide[:from]
+	default:
+		t.abs = t.abs[:from]
+	}
+
+	t.bases, t.meta = t.bases[:b], t.meta[:b]
+}
+
 // promoteToWide moves the last block (b, holding o entries) to the wide
 // store. It is the last narrow block, so its narrow slots are dropped.
 func (t *offsetTable) promoteToWide(b, o int) {

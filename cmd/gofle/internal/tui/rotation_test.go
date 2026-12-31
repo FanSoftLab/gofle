@@ -46,3 +46,37 @@ func TestFollowTickRestartsSearchAfterRotation(t *testing.T) {
 		t.Fatalf("matches in the new file = %v, want [0]", got)
 	}
 }
+
+// The unfinished last line is searched again as it grows, not added twice.
+func TestFollowTickSearchesGrowingLine(t *testing.T) {
+	m := newTestModel(t, []string{"foo", "x"})
+	m.query = "foo"
+	m.matches, m.primaryMatches = []int64{0}, []int64{0}
+
+	f, err := os.OpenFile(m.idx.FilePath(), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	for _, step := range []struct {
+		add  string
+		want []int64
+	}{{"fo", []int64{0}}, {"o", []int64{0, 2}}, {" bar", []int64{0, 2}}, {"\nfoo\n", []int64{0, 2, 3}}} {
+		if _, err := f.WriteString(step.add); err != nil {
+			t.Fatal(err)
+		}
+
+		body := m.bodyKey()
+		nm, _ := m.followTick()
+		m, _ = nm.(model)
+
+		if !slices.Equal(m.matches, step.want) || !slices.Equal(m.primaryMatches, step.want) {
+			t.Fatalf("after %q: matches %v, primary %v, want %v", step.add, m.matches, m.primaryMatches, step.want)
+		}
+
+		if m.bodyKey() == body {
+			t.Fatalf("after %q the old view would be shown", step.add)
+		}
+	}
+}

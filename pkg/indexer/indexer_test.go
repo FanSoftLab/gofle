@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -160,14 +161,87 @@ func TestIndexerEmptyFile(t *testing.T) {
 
 func TestIndexerSingleLineNoTrailingNewline(t *testing.T) {
 	idx, _ := writeFile(t, "single line without newline")
-	// Current behavior: indexer only indexes lines ending with \n
-	// So a file without trailing newline shows 0 lines
-	if idx.TotalLines() != 0 {
-		t.Fatalf("expected 0 lines for file without trailing newline, got %d", idx.TotalLines())
+	if got, want := idx.Extent(), (Extent{Lines: 1, Complete: 0, Size: 27}); got != want {
+		t.Fatalf("extent = %+v, want %+v", got, want)
 	}
-	// But GetLine(0) should fail
-	if _, err := idx.GetLine(0); err == nil {
-		t.Fatal("expected error for GetLine(0) on file without trailing newline")
+
+	if line, err := idx.GetLine(0); err != nil || line != "single line without newline" {
+		t.Fatalf("GetLine(0) = %q, %v", line, err)
+	}
+}
+
+// A log written in pieces, cut anywhere, must have the same index after every
+// piece as a file read at once, and its lines must be those of the text.
+func TestGrowthInPieces(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+
+	for trial := range 6 {
+		idx, path := writeFile(t, "")
+
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var text strings.Builder
+
+		for range 120 {
+			var piece strings.Builder
+			for range r.IntN(40) {
+				piece.WriteString([]string{"ERR", "OR ", "WARN ", "x", "\r\n", "\n", "\n", strings.Repeat("y", r.IntN(3000))}[r.IntN(8)])
+			}
+
+			before := idx.Extent()
+
+			if _, err := f.WriteString(piece.String()); err != nil {
+				t.Fatal(err)
+			}
+			text.WriteString(piece.String())
+
+			n, err := idx.UpdateIndex()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := idx.Extent()
+			if piece.Len() > 0 && int64(n) != got.Lines-before.Complete || piece.Len() == 0 && n != 0 {
+				t.Fatalf("trial %d: UpdateIndex = %d, extent %+v -> %+v", trial, n, before, got)
+			}
+
+			fresh, err := NewFileIndexer(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got != fresh.Extent() || !slices.Equal(idx.offsets.values(), fresh.offsets.values()) ||
+				!slices.Equal(idx.levelCounts, fresh.levelCounts) || idx.levelRun != fresh.levelRun {
+				t.Fatalf("trial %d: the grown index differs from a fresh one: %+v, %+v", trial, got, fresh.Extent())
+			}
+
+			if err := fresh.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		want := strings.Split(strings.ReplaceAll(text.String(), "\r\n", "\n"), "\n")
+		if want[len(want)-1] == "" {
+			want = want[:len(want)-1]
+		}
+
+		var lines []string
+		if err := idx.ScanLines(0, idx.TotalLines(), func(_ int64, line []byte) bool {
+			lines = append(lines, string(line))
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if !slices.Equal(lines, want) {
+			t.Fatalf("trial %d: %d lines, want %d", trial, len(lines), len(want))
+		}
+
+		_ = f.Close()
+		_ = idx.Close()
 	}
 }
 
@@ -660,7 +734,7 @@ func TestUpdateIndexRotationRebuildDoesNotBlockReaders(t *testing.T) { //nolint:
 	}
 
 	// The swapped-in table must be complete and readable. The truncation cut
-	// 4096 bytes off the tail, and a final line without a newline is not indexed.
+	// 4096 bytes off the tail, so the last line is a part of one.
 	if got := idx.TotalLines(); got == 0 || got >= nLines {
 		t.Fatalf("TotalLines after rebuild = %d, want 0 < n < %d", got, nLines)
 	}
@@ -670,7 +744,7 @@ func TestUpdateIndexRotationRebuildDoesNotBlockReaders(t *testing.T) { //nolint:
 		t.Fatalf("GetLine(0) after rebuild = %q err=%v", first, err)
 	}
 
-	last, err := idx.GetLine(idx.TotalLines() - 1)
+	last, err := idx.GetLine(idx.TotalLines() - 2)
 	if err != nil {
 		t.Fatalf("GetLine(last) after rebuild: %v", err)
 	}
@@ -1051,7 +1125,7 @@ func TestAppendLineOffsetsWithLevelsReusesPooledReader(t *testing.T) {
 	scan := func(r io.Reader) ([]int64, []LevelCount, error) {
 		t := newOffsetTable(0)
 		t.append(0)
-		lc, err := appendLineOffsetsWithLevels(r, &t, []LevelCount{{LineIndex: 0}}, &levelTotals{}, 0, int64(len(content)), "test.log")
+		lc, _, err := appendLineOffsetsWithLevels(r, &t, []LevelCount{{LineIndex: 0}}, &levelTotals{}, 0, "test.log")
 
 		return t.values(), lc, err
 	}

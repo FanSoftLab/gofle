@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"GoFLE/pkg/indexer"
 	"GoFLE/pkg/search"
 )
 
@@ -21,13 +22,13 @@ const (
 	searchProgressEvery = 100 * time.Millisecond
 )
 
-// searchResult is the outcome of one search over lines [0, to) of the indexer
+// searchResult is the outcome of one search over the lines of at in the indexer
 // generation gen. The poller extends it as the file grows.
 type searchResult struct {
 	// opts holds the flags as the user set them; scan demotes the regex flag per pattern.
 	opts search.SearchOptions
 	gen  uint64
-	to   int64
+	at   indexer.Extent
 	// primary has the hits before the secondary AND-pattern and the filters.
 	// It is valid only when hasPrimary is set.
 	primary    []int64
@@ -134,14 +135,14 @@ func (t *TabState) refine(ctx context.Context, o search.SearchOptions, primary [
 // search runs o over the whole file. prev may supply the primary hits.
 func (t *TabState) search(ctx context.Context, o search.SearchOptions, prev searchResult, onProgress func(int64)) (searchResult, error) {
 	// Generation first: a rebuild in between makes the result stale, not wrong.
-	r := searchResult{opts: o, gen: t.Indexer.Generation(), to: t.Indexer.TotalLines()}
+	r := searchResult{opts: o, gen: t.Indexer.Generation(), at: t.Indexer.Extent()}
 
 	refinable := o.Query != "" && (o.SecondaryQuery == "" || !isOrMode(o))
 	if refinable && prev.hasPrimary && prev.gen == r.gen && samePrimary(prev.opts, o) {
-		r.primary, r.to = prev.primary, prev.to
+		r.primary, r.at = prev.primary, prev.at
 	} else {
 		var err error
-		if r.primary, refinable, err = t.scanPrimary(ctx, o, 0, r.to, onProgress); err != nil {
+		if r.primary, refinable, err = t.scanPrimary(ctx, o, 0, r.at.Lines, onProgress); err != nil {
 			return r, err
 		}
 	}
@@ -152,7 +153,7 @@ func (t *TabState) search(ctx context.Context, o search.SearchOptions, prev sear
 	}
 
 	r.hits = hits
-	r.rows = search.ExpandMatchesWithContext(hits, o.ContextBefore, o.ContextAfter, r.to)
+	r.rows = search.ExpandMatchesWithContext(hits, o.ContextBefore, o.ContextAfter, r.at.Lines)
 	r.hasPrimary = refinable
 
 	return r.clip(), nil
@@ -160,16 +161,16 @@ func (t *TabState) search(ctx context.Context, o search.SearchOptions, prev sear
 
 // extend returns r continued to the current end of the file.
 func (t *TabState) extend(ctx context.Context, r searchResult) (searchResult, error) {
-	total := t.Indexer.TotalLines()
+	at := t.Indexer.Extent()
 	o := r.opts
 
 	// New lines can complete a nearby match for lines just above them.
-	from := r.to
+	from := r.at.Complete
 	if o.NearbyQuery != "" {
 		from = max(from-maxNearbyWindow, 0)
 	}
 
-	primary, refinable, err := t.scanPrimary(ctx, o, from, total, nil)
+	primary, refinable, err := t.scanPrimary(ctx, o, from, at.Lines, nil)
 	if err != nil {
 		return r, err
 	}
@@ -187,13 +188,14 @@ func (t *TabState) extend(ctx context.Context, r searchResult) (searchResult, er
 
 	r.hits = append(cutFrom(r.hits, from), hits...)
 
-	// Redo the context of every hit whose window reaches the new lines.
-	tail := r.hits[lowerBound(r.hits, from-maxContextLines):]
-	if rows := search.ExpandMatchesWithContext(tail, o.ContextBefore, o.ContextAfter, total); len(rows) > 0 {
-		r.rows = append(cutFrom(r.rows, rows[0]), rows...)
-	}
+	// Redo the rows that a hit from the new lines, or one that is gone from the
+	// last line, can reach.
+	redo := from - maxContextLines
+	tail := r.hits[lowerBound(r.hits, redo-maxContextLines):]
+	rows := search.ExpandMatchesWithContext(tail, o.ContextBefore, o.ContextAfter, at.Lines)
+	r.rows = append(cutFrom(r.rows, redo), rows[lowerBound(rows, redo):]...)
 
-	r.to = total
+	r.at = at
 
 	return r, nil
 }
@@ -406,7 +408,7 @@ func (a *App) refreshSearch(t *TabState) (changed bool, err error) {
 	switch {
 	case r.gen != t.Indexer.Generation():
 		r, err = t.search(a.baseCtx(), r.opts, searchResult{}, nil)
-	case r.to < t.Indexer.TotalLines():
+	case r.at != t.Indexer.Extent():
 		r, err = t.extend(a.baseCtx(), r)
 	default:
 		return false, nil

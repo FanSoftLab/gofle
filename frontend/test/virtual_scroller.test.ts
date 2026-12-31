@@ -548,6 +548,31 @@ describe('setViewAnchor / getViewAnchor with dataKey (tab switch)', () => {
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
 
+  it('shows the new text of a last line that is still being written', async () => {
+    let last = 'par';
+    const scroller = new VirtualScroller('viewport', async (start, count) =>
+      Array.from({ length: count }, (_, i) => ({ index: start + i, content: start + i === 4 ? last : `line ${start + i}` })));
+    const sc = scroller as any;
+    const shown = (i: number) => sc.rowRawContent.get(sc.renderedNodes.get(i));
+    scroller.setTotalLines(5, 'A');
+    await flushTicks();
+    expect(shown(4)).toBe('par');
+    const kept = sc.renderedNodes.get(3);
+
+    last = 'partial'; // the same number of lines
+    scroller.setTotalLines(5, 'A');
+    expect(shown(4)).toBe('par'); // no blank row while it is fetched
+    await flushTicks();
+    expect(shown(4)).toBe('partial');
+
+    last = 'partial line'; // and with a new line after it
+    scroller.setTotalLines(6, 'A');
+    await flushTicks();
+    expect(shown(4)).toBe('partial line');
+    expect(shown(5)).toBe('line 5');
+    expect(sc.renderedNodes.get(3)).toBe(kept);
+  });
+
   it('save anchor A, switch to B, restore A', async () => {
     const scroller = new VirtualScroller('viewport', makeLineFetcher());
 

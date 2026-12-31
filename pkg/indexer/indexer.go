@@ -239,6 +239,9 @@ type FileIndexer struct {
 	// levelRun is the running total behind levelCounts, up to the last indexed
 	// line. Tail growth continues from it, so snapshots stay cumulative.
 	levelRun levelTotals
+	// openLine is set when the last line has no newline yet. It is in offsets,
+	// but not in levelRun and levelCounts: growth removes it and reads it again.
+	openLine bool
 	mu       sync.RWMutex
 	file     *os.File
 	isClosed bool
@@ -392,23 +395,22 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 
 	fi.levelCounts = appendOffsetsParallel(fi.file, &fi.offsets, fi.levelCounts, &fi.levelRun, limit)
 
-	startOffset := fi.offsets.last()
-	if _, err := fi.file.Seek(startOffset, io.SeekStart); err != nil {
-		return fmt.Errorf("failed to seek %s: %w", fi.filePath, err)
-	}
-
-	levelCounts, err := appendLineOffsetsWithLevels(fi.file, &fi.offsets, fi.levelCounts, &fi.levelRun, startOffset, limit, fi.filePath)
+	// Bounded by limit: bytes that arrive during the scan are left for the next poll.
+	start := fi.offsets.last()
+	levelCounts, openLine, err := appendLineOffsetsWithLevels(io.NewSectionReader(fi.file, start, limit-start), &fi.offsets, fi.levelCounts, &fi.levelRun, start, fi.filePath)
 	fi.levelCounts = levelCounts
+	fi.openLine = openLine
 
 	return err
 }
 
 // appendLineOffsetsWithLevels scans r sequentially and appends the start offset
-// of every complete line it finds to offsets, while also counting log level
+// of every line it finds to offsets, while also counting log level
 // markers (ERROR, FATAL, PANIC, WARN) in the first levelScanWindow bytes of
 // each line. offsets grows in place; the updated levelCounts slice is
 // returned. startOffset is the absolute file position r begins at (so the recorded
-// offsets are absolute) and limit is the file size the scan is bounded by.
+// offsets are absolute). A last line without a newline is recorded too, but not
+// counted in levelCounts and run; openLine reports it.
 // levelCounts must already contain a zero entry at LineIndex 0 if starting
 // from an empty file, or the appropriate prefix if continuing from an existing
 // index. run is the running level total those counts were taken from; it is
@@ -420,10 +422,10 @@ func (fi *FileIndexer) scanIndexUnlocked(limit int64) error {
 // the function only counts bytes and hands out NO references into the bufio
 // internal buffer — and the deferred Put covers all return paths; the next Get
 // always Resets first.
-func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts []LevelCount, run *levelTotals, startOffset, limit int64, path string) ([]LevelCount, error) {
+func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts []LevelCount, run *levelTotals, startOffset int64, path string) (counts []LevelCount, openLine bool, err error) {
 	reader, ok := indexReaderPool.Get().(*bufio.Reader)
 	if !ok {
-		return levelCounts, errors.New("pool returned unexpected type")
+		return levelCounts, false, errors.New("pool returned unexpected type")
 	}
 	reader.Reset(r)
 	defer indexReaderPool.Put(reader)
@@ -477,19 +479,13 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts 
 				headLen = copy(headBuf[:], frag)
 			}
 		case errors.Is(rerr, io.EOF):
-			// Trailing content without a final newline: recorded only while
-			// still inside the scan limit, matching the original semantics.
-			if consumed > 0 && currentOffset+consumed < limit {
-				if headLen > 0 {
-					frag = headBuf[:headLen]
-				}
-
-				finishLine(currentOffset+consumed, frag)
+			if consumed > 0 {
+				offsets.append(currentOffset + consumed)
 			}
 
-			return levelCounts, nil
+			return levelCounts, consumed > 0, nil
 		default:
-			return levelCounts, fmt.Errorf("failed to index %s: %w", path, rerr)
+			return levelCounts, false, fmt.Errorf("failed to index %s: %w", path, rerr)
 		}
 	}
 }
@@ -498,7 +494,8 @@ func appendLineOffsetsWithLevels(r io.Reader, offsets *offsetTable, levelCounts 
 // the offset index. It is called periodically by the tail poller.
 //
 //   - Growth (info.Size() > fileSize): newly appended lines are scanned and
-//     their offsets appended; the number of new lines is returned.
+//     their offsets appended; the number of new lines is returned. A last line
+//     that had no newline before is read again and counts as new.
 //   - Truncation / rotation (info.Size() < fileSize): the previous offset table
 //     is invalid, so the index is rebuilt from scratch and the new total line
 //     count is returned as "new lines" so the UI refreshes instead of showing
@@ -565,6 +562,7 @@ func (fi *FileIndexer) UpdateIndex() (int, error) {
 		// collected while the new one is built, instead of doubling index memory
 		// for the whole rebuild.
 		fi.offsets = offsetTable{}
+		fi.openLine = false
 		fi.gen++
 		fi.rebuildPending = true
 		fi.mu.Unlock()
@@ -581,18 +579,36 @@ func (fi *FileIndexer) UpdateIndex() (int, error) {
 	defer fi.mu.Unlock()
 
 	oldLineCount := max(fi.offsets.len()-1, 0)
+	settled := oldLineCount
+
+	var openEnd int64
+
+	if fi.openLine {
+		openEnd = fi.offsets.last()
+		fi.offsets.pop()
+		settled--
+	}
 
 	prevSize := fi.fileSize
 	fi.fileSize = info.Size()
 
-	if err := fi.scanIndexUnlocked(fi.fileSize); err != nil {
+	err = fi.scanIndexUnlocked(fi.fileSize)
+
+	// The unfinished line could not be read again: keep it as it was, since the
+	// line count must not drop without a rebuild.
+	if fi.offsets.len()-1 < oldLineCount {
+		fi.offsets.append(openEnd)
+		fi.openLine = true
+	}
+
+	if err != nil {
 		// Keep the old size so the next poll sees growth and retries; lines
 		// indexed before the failure stay valid.
 		fi.fileSize = prevSize
 		return 0, err
 	}
 
-	return fi.offsets.len() - 1 - oldLineCount, nil
+	return fi.offsets.len() - 1 - settled, nil
 }
 
 // openReplacement opens the file that now has the log's name, or returns nil if
@@ -633,7 +649,7 @@ func (fi *FileIndexer) rebuildIndex(file *os.File, newSize int64) (int, error) {
 	levelCounts = appendOffsetsParallel(file, &offsets, levelCounts, &run, newSize)
 	start := offsets.last()
 
-	levelCounts, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, start, newSize-start), &offsets, levelCounts, &run, start, newSize, fi.filePath)
+	levelCounts, openLine, err := appendLineOffsetsWithLevels(io.NewSectionReader(file, start, newSize-start), &offsets, levelCounts, &run, start, fi.filePath)
 	if err != nil {
 		// rebuildPending stays set: the table is empty and fileSize already
 		// matches the file, so only the flag can bring the next poll back here.
@@ -652,13 +668,39 @@ func (fi *FileIndexer) rebuildIndex(file *os.File, newSize int64) (int, error) {
 	fi.offsets = offsets
 	fi.levelCounts = levelCounts
 	fi.levelRun = run
+	fi.openLine = openLine
 	fi.rebuildPending = false
 	fi.rebuilt = true
 
 	return fi.offsets.len() - 1, nil
 }
 
-// TotalLines returns the number of lines currently indexed.
+// Extent is how far the index has got. Two equal extents of one Generation mean
+// that no line has changed.
+type Extent struct {
+	Lines    int64 // all lines, as TotalLines
+	Complete int64 // lines that end with a newline, so that they cannot grow
+	Size     int64 // bytes, as FileSize
+}
+
+// Extent returns the line counts and the size as of one moment. It is O(1) and
+// safe for concurrent use.
+func (fi *FileIndexer) Extent() Extent {
+	fi.mu.RLock()
+	defer fi.mu.RUnlock()
+
+	n := int64(max(fi.offsets.len()-1, 0))
+	e := Extent{Lines: n, Complete: n, Size: fi.fileSize}
+
+	if fi.openLine {
+		e.Complete--
+	}
+
+	return e
+}
+
+// TotalLines returns the number of lines currently indexed, with a last line
+// that has no newline yet.
 // This is O(1) and safe for concurrent use.
 func (fi *FileIndexer) TotalLines() int64 {
 	fi.mu.RLock()
